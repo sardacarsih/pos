@@ -1,5 +1,13 @@
 [
   {
+    "versionName": "1.0.15",
+    "versionCode": 16,
+    "tanggal": "2026-11-25",
+    "perubahan": [
+      "Admin dapat mengatur tanggal Remise 1, Remise 2, dan Bulanan melalui Pengaturan Periode di Beranda."
+    ]
+  },
+  {
     "versionName": "1.0.14",
     "versionCode": 15,
     "tanggal": "2026-11-20",

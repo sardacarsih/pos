@@ -3,10 +3,13 @@ pub mod anggota;
 pub mod auth;
 pub mod kasir;
 pub mod kas;
+pub mod pelanggan_pos;
 mod anggota_admin;
 mod riwayat_anggota;
 mod unit_kerja_admin;
+mod pengaturan_periode;
 pub mod pembelian;
+mod penjualan;
 pub mod persediaan;
 pub mod pinjaman;
 pub mod profil;
@@ -216,6 +219,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/kategori", get(kasir::kategori))
         .route("/api/v1/pelanggan", get(kasir::pelanggan))
+        .route("/api/v1/pelanggan-pos/nonanggota", get(pelanggan_pos::daftar).post(pelanggan_pos::buat))
+        .route("/api/v1/pelanggan-pos/nonanggota/{id}", put(pelanggan_pos::ubah))
+        .route("/api/v1/pelanggan-pos/unit", get(pelanggan_pos::unit))
+        .route("/api/v1/pelanggan-pos/tagihan", get(pelanggan_pos::tagihan))
+        .route("/api/v1/pelanggan-pos/tagihan/{no}/bayar", post(pelanggan_pos::bayar))
         .route("/api/v1/pelanggan/by-nik/{nik}", get(kasir::pelanggan_nik))
         .route("/api/v1/pelanggan/{nik}/foto", get(kasir::foto_anggota))
         .route("/api/v1/faktur", post(kasir::simpan))
@@ -293,13 +301,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/admin/menu-badge", get(admin::menu_badge))
         .route("/api/v1/admin/penjualan/rincian", get(admin::penjualan_rincian))
         .route("/api/v1/admin/periode", get(admin::periode_list))
+        .route("/api/v1/admin/pengaturan-periode", get(pengaturan_periode::daftar))
+        .route("/api/v1/admin/pengaturan-periode/{periode}", patch(pengaturan_periode::ubah))
         .route("/api/v1/admin/rekap-anggota", get(admin::rekap_anggota))
         .route("/api/v1/admin/tagihan-vs-rekap", get(admin::tagihan_vs_rekap))
         .route(
             "/api/v1/admin/rekap-anggota/{nik}/transaksi",
             get(admin::rekap_transaksi),
         )
-        .route("/api/v1/admin/faktur/{no}", get(admin::faktur_admin))
+        .route("/api/v1/admin/faktur/{no}", get(admin::faktur_admin).patch(penjualan::edit))
+        .route("/api/v1/admin/penjualan", get(penjualan::daftar))
+        .route("/api/v1/admin/penjualan/{no}", get(penjualan::detail))
+        .route("/api/v1/admin/faktur/{no}/preview", post(penjualan::preview))
+        .route("/api/v1/admin/faktur/{no}/batal", post(penjualan::batal))
         .route("/api/v1/admin/produk", get(admin::produk_list).post(admin::produk_buat))
         .route("/api/v1/admin/produk/{id}", put(admin::produk_ubah).delete(admin::produk_hapus))
         .route("/api/v1/admin/produk/{id}/jejak", get(admin::produk_jejak))

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../profil/profil_aksi.dart';
@@ -355,6 +356,11 @@ class _AdminDashboardPageState extends ConsumerState<AdminDashboardPage> {
     final profil = ref.watch(authProvider).profil;
     return BerandaScaffold(
       actions: [
+        IconButton(
+          tooltip: 'Pengaturan Periode',
+          icon: const Icon(Icons.calendar_month_outlined),
+          onPressed: () => context.push('/admin/pengaturan-periode'),
+        ),
         const ProfilAksi(warnaTema: null),
         IconButton(
           tooltip: 'Keluar',

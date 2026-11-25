@@ -64,10 +64,13 @@ async fn run() -> Result<(), String> {
                 return Ok(());
             }
             let skip_admin = args.iter().any(|a| a == "--skip-admin");
+            let nik_umum = cfg.default_nik.clone();
             let (n_desktop, n_mob, dibuat) = db::run(&pool, move |c| {
                 println!("Migrasi desktop:");
                 let n_desktop = db::desktop_migrations::jalankan(c, &mut |l| println!("{l}"))?;
                 let n_mob = db::migrate(c)?;
+                let belum_cocok = db::pelanggan_pos::migrate(c, &nik_umum)?;
+                println!("Faktur legacy tanpa padanan pelanggan POS: {belum_cocok}");
                 let dibuat = !skip_admin && db::desktop_migrations::seed_admin(c, &user, &hash)?;
                 Ok((n_desktop, n_mob, dibuat))
             })

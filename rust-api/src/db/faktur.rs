@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Binds, dec, katalog, num, opt, rupiah, tampil, tm};
+use super::{Binds, dec, katalog, num, opt, pelanggan_pos, rupiah, tampil, tm};
 use crate::{
     domain::{angsuran, credit_limit, faktur as calc, nomor, potongan},
     error::{AppError, AppResult},
@@ -204,13 +204,29 @@ pub fn belanja_periode(
     dari: NaiveDateTime,
     sampai: NaiveDateTime,
 ) -> AppResult<Decimal> {
+    belanja_periode_kecuali(conn, nik, dari, sampai, None)
+}
+
+fn belanja_periode_kecuali(
+    conn: &Connection,
+    nik: &str,
+    dari: NaiveDateTime,
+    sampai: NaiveDateTime,
+    kecuali: Option<i64>,
+) -> AppResult<Decimal> {
     let sql = format!(
-        "SELECT {} FROM POS_PENJUALAN WHERE NIK = :nik AND TANGGAL BETWEEN :dari AND :sampai",
+        "SELECT {} FROM POS_PENJUALAN WHERE NIK = :nik AND TANGGAL BETWEEN :dari AND :sampai
+         AND (:kecuali IS NULL OR ID_PENJUALAN <> :kecuali)",
         tm("NVL(SUM(TOTAL), 0)")
     );
     dec(&conn.query_row_as_named::<String>(
         &sql,
-        &[("nik", &nik), ("dari", &dari), ("sampai", &sampai)],
+        &[
+            ("nik", &nik),
+            ("dari", &dari),
+            ("sampai", &sampai),
+            ("kecuali", &kecuali),
+        ],
     )?)
 }
 
@@ -221,6 +237,7 @@ fn validasi_limit(
     nik: &str,
     tanggal: NaiveDate,
     invoice: Decimal,
+    kecuali: Option<i64>,
 ) -> AppResult<String> {
     let sql = format!(
         "SELECT {}, STATUS FROM FIN_ANGGOTA WHERE NIK = :nik AND AKTIF = 'Y' FOR UPDATE",
@@ -252,7 +269,7 @@ fn validasi_limit(
     let Some((dari, sampai)) = jendela_periode(conn, periode, &status)? else {
         return Err(tidak_ada());
     };
-    let spend = belanja_periode(conn, nik, dari, sampai)?;
+    let spend = belanja_periode_kecuali(conn, nik, dari, sampai, kecuali)?;
     if credit_limit::is_exceeded(spend, invoice, limit) {
         return Err(AppError::rule(
             "LIMIT_TERLAMPAUI",
@@ -354,6 +371,17 @@ pub struct SimpanReq {
     pub tenor: Option<i32>,
     pub uang_bayar: Option<i64>,
     pub baris: Vec<BarisReq>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pelanggan_pos_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metode_bayar: Option<MetodeBayar>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MetodeBayar {
+    Tunai,
+    Kredit,
 }
 
 #[derive(Debug, Serialize)]
@@ -429,50 +457,68 @@ pub fn simpan(
     opsi: &Opsi,
     idempotency_key: &str,
 ) -> AppResult<FakturResp> {
-    let r = simpan_inner(conn, kasir, req, opsi, idempotency_key);
+    let r = simpan_inner(conn, kasir, req, opsi, idempotency_key, None);
     if r.is_err() {
         let _ = conn.rollback();
     }
     r
 }
 
-fn simpan_inner(
+pub(super) struct Koreksi<'a> {
+    pub id: i64,
+    pub tanggal: NaiveDate,
+    pub baris: &'a [Historis],
+}
+
+pub(super) struct Historis {
+    pub id: i64,
+    pub kode: String,
+    pub barcode: String,
+    pub nama: String,
+    pub satuan: String,
+    pub isi: Decimal,
+    pub harga: Decimal,
+    pub hpp: Decimal,
+}
+
+pub(super) fn simpan_inner(
     conn: &Connection,
     kasir: &Kasir,
     req: &SimpanReq,
     opsi: &Opsi,
     idempotency_key: &str,
+    koreksi: Option<Koreksi<'_>>,
 ) -> AppResult<FakturResp> {
-    if !opsi.demo {
-    let nomor_key = opt(conn.query_row_named(
+    if !opsi.demo && koreksi.is_none() {
+        let nomor_key = opt(conn.query_row_named(
         "SELECT RESOURCE_ID FROM MOB_IDEMPOTENCY WHERE USER_ID = :u AND OPERASI = 'NOMOR' AND IDEMPOTENCY_KEY = :k",
         &[("u", &kasir.id), ("k", &idempotency_key)],
     ))?;
-    let Some(nomor_key) = nomor_key else {
-        return Err(AppError::validation(
-            "Kunci idempotensi belum menerbitkan nomor transaksi",
-        ));
-    };
-    let nomor_terkait: Option<String> = nomor_key.get(0)?;
-    if nomor_terkait.as_deref() != Some(req.no_transaksi.as_str()) {
-        return Err(AppError::Conflict(
-            "Kunci idempotensi terikat ke nomor transaksi lain".into(),
-        ));
-    }
+        let Some(nomor_key) = nomor_key else {
+            return Err(AppError::validation(
+                "Kunci idempotensi belum menerbitkan nomor transaksi",
+            ));
+        };
+        let nomor_terkait: Option<String> = nomor_key.get(0)?;
+        if nomor_terkait.as_deref() != Some(req.no_transaksi.as_str()) {
+            return Err(AppError::Conflict(
+                "Kunci idempotensi terikat ke nomor transaksi lain".into(),
+            ));
+        }
 
-    // Idempotensi: nomor harus milik kasir ini; baris dikunci sehingga retry paralel antre.
-    let claim = opt(conn.query_row_named(
+        // Idempotensi: nomor harus milik kasir ini; baris dikunci sehingga retry paralel antre.
+        let claim = opt(conn.query_row_named(
         "SELECT CASE WHEN USED_AT IS NULL THEN 0 ELSE 1 END FROM MOB_NOMOR WHERE NO_TRANSAKSI = :n AND USER_ID = :u FOR UPDATE",
         &[("n", &req.no_transaksi), ("u", &kasir.id)],
     ))?;
-    let Some(claim) = claim else {
-        return Err(AppError::validation(
-            "Nomor transaksi tidak dikenal, ambil nomor baru",
-        ));
-    };
-    let sudah_dipakai = claim.get::<_, i64>(0)? == 1;
-    let payload_hash = hash_payload(req)?;
-    if let Some(row) = opt(conn.query_row_named(
+        let Some(claim) = claim else {
+            return Err(AppError::validation(
+                "Nomor transaksi tidak dikenal, ambil nomor baru",
+            ));
+        };
+        let sudah_dipakai = claim.get::<_, i64>(0)? == 1;
+        let payload_hash = hash_payload(req)?;
+        if let Some(row) = opt(conn.query_row_named(
         "SELECT RESOURCE_ID, PAYLOAD_HASH FROM MOB_IDEMPOTENCY WHERE USER_ID = :u AND OPERASI = 'FAKTUR' AND IDEMPOTENCY_KEY = :k FOR UPDATE",
         &[("u", &kasir.id), ("k", &idempotency_key)],
     ))? {
@@ -491,24 +537,25 @@ fn simpan_inner(
         }
         conn.rollback()?;
         let mut f = muat(conn, &req.no_transaksi)?.ok_or_else(|| {
-            AppError::Internal("nomor terpakai tetapi faktur tidak ditemukan".into())
+            AppError::rule("FAKTUR_BATAL", "Faktur sudah dibatalkan atau tidak tersedia")
         })?;
         f.duplikat = true;
         return Ok(f);
     }
-    if sudah_dipakai {
-        return Err(AppError::Conflict(
-            "Nomor transaksi sudah digunakan oleh request lain".into(),
-        ));
-    }
+        if sudah_dipakai {
+            return Err(AppError::Conflict(
+                "Nomor transaksi sudah digunakan oleh request lain".into(),
+            ));
+        }
 
-    conn.execute_named(
+        conn.execute_named(
         "INSERT INTO MOB_IDEMPOTENCY (USER_ID, OPERASI, IDEMPOTENCY_KEY, RESOURCE_ID, PAYLOAD_HASH) VALUES (:u, 'FAKTUR', :k, :n, :h)",
         &[("u", &kasir.id), ("k", &idempotency_key), ("n", &req.no_transaksi), ("h", &payload_hash)],
     )?;
     }
 
-    let (hari, jam) = sekarang(conn)?;
+    let (hari_ini, jam) = sekarang(conn)?;
+    let hari = koreksi.as_ref().map_or(hari_ini, |k| k.tanggal);
     cek_periode(conn, hari)?;
 
     if req.baris.is_empty() {
@@ -527,13 +574,19 @@ fn simpan_inner(
         ));
     }
 
-    let pel = katalog::pelanggan_by_nik(conn, &req.nik)?.ok_or_else(|| {
-        AppError::rule(
-            "PELANGGAN_TIDAK_ADA",
-            "Pelanggan tidak ditemukan atau tidak aktif",
-        )
-    })?;
-    let tunai = pel.nik == opsi.default_nik;
+    let nonanggota = req.pelanggan_pos_id;
+    let tunai = match (nonanggota, req.metode_bayar) {
+        (Some(_), Some(metode)) if !opsi.demo && req.nik.is_empty() => metode == MetodeBayar::Tunai,
+        (None, None) => req.nik == opsi.default_nik,
+        (None, Some(metode)) if (metode == MetodeBayar::Tunai) == (req.nik == opsi.default_nik) => {
+            metode == MetodeBayar::Tunai
+        }
+        _ => {
+            return Err(AppError::validation(
+                "Identitas pelanggan dan metode bayar tidak cocok",
+            ));
+        }
+    };
 
     // Gabungkan baris dengan produk sama (seperti keranjang desktop).
     let mut gabung: Vec<(i64, Option<String>, Decimal)> = Vec::new();
@@ -553,15 +606,22 @@ fn simpan_inner(
         }
     }
 
+    if !opsi.demo && koreksi.is_none() {
+        let mut ids = gabung.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            opt(conn.query_row_named(
+                "SELECT PRODUCTID FROM POS_PRODUCT WHERE PRODUCTID=:id FOR UPDATE",
+                &[("id", &id)],
+            ))?;
+        }
+    }
+
     struct Item {
-        p: katalog::Produk,
+        produk: Historis,
         qty: Decimal,
         pot: Decimal,
-        /// Satuan jual terpilih: nama, faktor ke satuan dasar, harga, HPP per satuan jual.
-        satuan: String,
-        isi: Decimal,
-        harga: Decimal,
-        hpp: Decimal,
     }
     let mut items: Vec<Item> = Vec::new();
     for (pid, sat, q) in gabung {
@@ -571,62 +631,93 @@ fn simpan_inner(
             ));
         }
         let qty = q;
-        let p = katalog::barang_by_id(conn, pid, &kasir.kategori)?.ok_or_else(|| {
-            AppError::rule(
-                "BARANG_TIDAK_ADA",
-                format!("Barang {pid} tidak ditemukan atau tidak aktif"),
-            )
-        })?;
-        let (satuan, isi, harga) = match sat.filter(|x| *x != p.satuan.to_uppercase()) {
-            None => (p.satuan.clone(), Decimal::ONE, p.harga),
-            Some(nama) => {
-                let sj = katalog::satuan_jual(conn, pid, &nama)?.ok_or_else(|| {
+        let historis = koreksi.as_ref().and_then(|k| {
+            k.baris.iter().find(|h| {
+                h.id == pid
+                    && sat
+                        .as_ref()
+                        .is_some_and(|s| h.satuan.trim().eq_ignore_ascii_case(s))
+            })
+        });
+        let produk = match historis {
+            Some(h) => Historis {
+                id: h.id,
+                kode: h.kode.clone(),
+                barcode: h.barcode.clone(),
+                nama: h.nama.clone(),
+                satuan: h.satuan.clone(),
+                isi: h.isi,
+                harga: h.harga,
+                hpp: h.hpp,
+            },
+            None => {
+                let p = katalog::barang_by_id(conn, pid, &kasir.kategori)?.ok_or_else(|| {
                     AppError::rule(
-                        "SATUAN_TIDAK_ADA",
-                        format!("Satuan {nama} tidak tersedia: {} {}", p.kode, p.nama),
+                        "BARANG_TIDAK_ADA",
+                        format!("Barang {pid} tidak ditemukan atau tidak aktif"),
                     )
                 })?;
-                (sj.satuan, sj.isi, sj.harga)
+                let (satuan, isi, harga) = match sat.filter(|x| *x != p.satuan.to_uppercase()) {
+                    None => (p.satuan.clone(), Decimal::ONE, p.harga),
+                    Some(nama) => {
+                        let sj = katalog::satuan_jual(conn, pid, &nama)?.ok_or_else(|| {
+                            AppError::rule(
+                                "SATUAN_TIDAK_ADA",
+                                format!("Satuan {nama} tidak tersedia: {} {}", p.kode, p.nama),
+                            )
+                        })?;
+                        (sj.satuan, sj.isi, sj.harga)
+                    }
+                };
+                let hpp = p.hpp * isi;
+                calc::harga_boleh_dijual(harga, hpp).map_err(|m| {
+                    AppError::rule("HARGA_TIDAK_VALID", format!("{m}: {} {}", p.kode, p.nama))
+                })?;
+                Historis {
+                    id: p.id,
+                    kode: p.kode,
+                    barcode: p.barcode,
+                    nama: p.nama,
+                    satuan,
+                    isi,
+                    harga,
+                    hpp,
+                }
             }
         };
-        let hpp = p.hpp * isi;
-        calc::harga_boleh_dijual(harga, hpp).map_err(|m| {
-            AppError::rule("HARGA_TIDAK_VALID", format!("{m}: {} {}", p.kode, p.nama))
-        })?;
-        // Potongan qty berlaku per satuan dasar: qty jual * ISI.
-        let pot = match katalog::potongan_qty(conn, &p.kode)? {
-            Some((min, per_unit)) => potongan::diskon_qty(qty * isi, min, per_unit),
+        let pot = match katalog::potongan_qty(conn, &produk.kode)? {
+            Some((min, per_unit)) => potongan::diskon_qty(qty * produk.isi, min, per_unit),
             None => Decimal::ZERO,
         };
-        items.push(Item {
-            p,
-            qty,
-            pot,
-            satuan,
-            isi,
-            harga,
-            hpp,
-        });
+        items.push(Item { produk, qty, pot });
     }
 
     // Kontrol stok bila FIN_SETTINGS KONTROL_SALDO_QTY > 0.
     if katalog::setting(conn, "KONTROL_SALDO_QTY")?.is_some_and(|v| v.trunc() > Decimal::ZERO) {
-        let kodes: Vec<String> = items.iter().map(|i| i.p.kode.clone()).collect();
+        let kodes: Vec<String> = items.iter().map(|i| i.produk.kode.clone()).collect();
         let awal = NaiveDate::from_ymd_opt(hari.year(), 1, 1).expect("1 Jan valid");
-        let stok = katalog::stok_map(conn, &kodes, awal, hari)?;
+        let stok = katalog::stok_map(conn, &kodes, awal, hari_ini)?;
+        let stok_historis = if hari < hari_ini {
+            Some(katalog::stok_map(conn, &kodes, awal, hari)?)
+        } else {
+            None
+        };
         // Stok dalam satuan dasar; baris produk sama beda satuan dijumlahkan.
         let mut perlu: std::collections::HashMap<&str, Decimal> = std::collections::HashMap::new();
         for i in &items {
-            *perlu.entry(i.p.kode.as_str()).or_default() += i.qty * i.isi;
+            *perlu.entry(i.produk.kode.as_str()).or_default() += i.qty * i.produk.isi;
         }
         for i in &items {
-            let ada = stok.get(&i.p.kode).copied().unwrap_or_default();
-            if perlu[i.p.kode.as_str()] > ada {
+            let mut ada = stok.get(&i.produk.kode).copied().unwrap_or_default();
+            if let Some(stok) = &stok_historis {
+                ada = ada.min(stok.get(&i.produk.kode).copied().unwrap_or_default());
+            }
+            if perlu[i.produk.kode.as_str()] > ada {
                 return Err(AppError::rule(
                     "STOK_KURANG",
                     format!(
                         "Qty melebihi stok sistem: {} {} (stok {ada:.0})",
-                        i.p.kode, i.p.nama
+                        i.produk.kode, i.produk.nama
                     ),
                 ));
             }
@@ -637,7 +728,7 @@ fn simpan_inner(
         .iter()
         .map(|i| calc::Baris {
             qty: i.qty,
-            harga: i.harga,
+            harga: i.produk.harga,
             potongan: i.pot,
         })
         .collect();
@@ -670,13 +761,41 @@ fn simpan_inner(
         if !(1..=max).contains(&tenor) {
             return Err(AppError::validation(format!("Tenor harus 1 sampai {max}")));
         }
-        ("KREDIT", "TAGIHAN", tenor, None, None)
+        let ket = if nonanggota.is_some() {
+            "PIUTANG"
+        } else {
+            "TAGIHAN"
+        };
+        ("KREDIT", ket, tenor, None, None)
     };
-    let status = if tunai {
+    let pel = match nonanggota {
+        Some(id) => pelanggan_pos::ambil_nonanggota(conn, id, !tunai, tot.total)?,
+        None => katalog::pelanggan_by_nik(conn, &req.nik)?.ok_or_else(|| {
+            AppError::rule(
+                "PELANGGAN_TIDAK_ADA",
+                "Pelanggan tidak ditemukan atau tidak aktif",
+            )
+        })?,
+    };
+    let status = if tunai || nonanggota.is_some() {
         pel.status.clone()
     } else {
-        validasi_limit(conn, &pel.nik, hari, tot.total)?
+        validasi_limit(
+            conn,
+            &pel.nik,
+            hari,
+            tot.total,
+            koreksi.as_ref().map(|k| k.id),
+        )?
     };
+
+    if koreksi.is_some() && !tunai && (tenor > 1 || nonanggota.is_some()) {
+        for a in angsuran::hitung(&req.no_transaksi, hari, tot.total, tenor)
+            .map_err(AppError::validation)?
+        {
+            super::penjualan::cek_periode_tagihan(conn, a.jatuh_tempo)?;
+        }
+    }
 
     // --- tulis ---
     let ang_header = calc::angsuran_header(tot.total, tenor);
@@ -686,7 +805,9 @@ fn simpan_inner(
     b.add("jam", &jam);
     b.add("kasir", &kasir.username);
     b.add("nkasir", &kasir.nama);
-    b.add("idp", pel.id);
+    if nonanggota.is_none() {
+        b.add("idp", pel.id);
+    }
     b.add("nik", &pel.nik);
     b.add("npel", &pel.nama);
     b.add("unit", &pel.unit_kerja);
@@ -699,24 +820,80 @@ fn simpan_inner(
     b.add("tenor", tenor);
     b.add("ang", ang_header);
     // Desktop mengisi PENDING='T' hanya pada jalur tenor 1.
-    let (pcol, pval) = if tenor == 1 {
+    let (pcol, pval) = if nonanggota.is_some() {
+        (", PENDING", ", 'F'")
+    } else if tenor == 1 {
         (", PENDING", ", 'T'")
     } else {
         ("", "")
     };
-    let sql = format!(
-        "INSERT INTO POS_PENJUALAN (NO_TRANSAKSI, TANGGAL, JAM, KASIR, NAMA_KASIR, ID_PELANGGAN, NIK, NAMA_PELANGGAN, UNIT_KERJA, STATUS, BRUTO, POTONGAN, TOTAL, JENIS_BAYAR, KET_BAYAR, TENOR, ANGSURAN{pcol}) \
-         VALUES (:no, TO_DATE(:tgl, 'YYYY-MM-DD'), :jam, :kasir, :nkasir, TO_NUMBER(:idp), :nik, :npel, :unit, :status, {}, {}, {}, :jb, :kb, TO_NUMBER(:tenor), {}{pval})",
-        num("bruto"),
-        num("pot"),
-        num("total"),
-        num("ang")
-    );
-    b.with(|p| conn.execute_named(&sql, p))?;
-    let id_penjualan: i64 = conn.query_row_as_named(
-        "SELECT MAX(ID_PENJUALAN) FROM POS_PENJUALAN WHERE NO_TRANSAKSI = :n",
-        &[("n", &req.no_transaksi)],
-    )?;
+    let id_legacy = if nonanggota.is_some() {
+        "NULL"
+    } else {
+        "TO_NUMBER(:idp)"
+    };
+    let id_penjualan = if let Some(k) = &koreksi {
+        let pending = if nonanggota.is_some() {
+            "'F'"
+        } else if tenor == 1 {
+            "'T'"
+        } else {
+            "DEFAULT"
+        };
+        let lunas = if tunai { "" } else { "ISLUNAS='T'," };
+        let sql = format!(
+            "UPDATE POS_PENJUALAN SET ID_PELANGGAN={id_legacy},NIK=:nik,NAMA_PELANGGAN=:npel,
+             UNIT_KERJA=:unit,STATUS=:status,BRUTO={},POTONGAN={},TOTAL={},JENIS_BAYAR=:jb,
+             KET_BAYAR=:kb,TENOR=TO_NUMBER(:tenor),ANGSURAN={},PENDING={pending},{lunas}
+             PELANGGAN_POS_ID=NULL,JENIS_PELANGGAN=NULL WHERE ID_PENJUALAN=:id",
+            num("bruto"),
+            num("pot"),
+            num("total"),
+            num("ang")
+        );
+        b.with(|binds| {
+            let mut binds = binds
+                .iter()
+                .copied()
+                .filter(|(name, _)| !matches!(*name, "no" | "tgl" | "jam" | "kasir" | "nkasir"))
+                .collect::<Vec<_>>();
+            binds.push(("id", &k.id));
+            conn.execute_named(&sql, &binds)
+        })?;
+        k.id
+    } else {
+        let sql = format!(
+            "INSERT INTO POS_PENJUALAN (NO_TRANSAKSI, TANGGAL, JAM, KASIR, NAMA_KASIR, ID_PELANGGAN, NIK, NAMA_PELANGGAN, UNIT_KERJA, STATUS, BRUTO, POTONGAN, TOTAL, JENIS_BAYAR, KET_BAYAR, TENOR, ANGSURAN{pcol}) \
+         VALUES (:no, TO_DATE(:tgl, 'YYYY-MM-DD'), :jam, :kasir, :nkasir, {id_legacy}, :nik, :npel, :unit, :status, {}, {}, {}, :jb, :kb, TO_NUMBER(:tenor), {}{pval})",
+            num("bruto"),
+            num("pot"),
+            num("total"),
+            num("ang")
+        );
+        b.with(|p| conn.execute_named(&sql, p))?;
+        conn.query_row_as_named(
+            "SELECT MAX(ID_PENJUALAN) FROM POS_PENJUALAN WHERE NO_TRANSAKSI = :n",
+            &[("n", &req.no_transaksi)],
+        )?
+    };
+    if let Some(id) = nonanggota {
+        conn.execute_named(
+            "UPDATE POS_PENJUALAN SET PELANGGAN_POS_ID = :p, JENIS_PELANGGAN = 'NON_ANGGOTA' WHERE ID_PENJUALAN = :id",
+            &[("p", &id), ("id", &id_penjualan)],
+        )?;
+        if !tunai {
+            pelanggan_pos::buat_piutang(
+                conn,
+                id,
+                &req.no_transaksi,
+                hari,
+                rupiah(tot.total)?,
+                tenor,
+            )?;
+        }
+    } else if !opsi.demo {
+        pelanggan_pos::snapshot_legacy(conn, id_penjualan, &pel, tunai)?;
+    }
 
     for (i, it) in items.iter().enumerate() {
         let br = &baris[i];
@@ -724,14 +901,14 @@ fn simpan_inner(
         d.add("id", id_penjualan);
         d.add("no", &req.no_transaksi);
         d.add("baris", i + 1);
-        d.add("pid", it.p.id);
-        d.add("kode", &it.p.kode);
-        d.add("barcode", &it.p.barcode);
-        d.add("nama", &it.p.nama);
-        d.add("satuan", &it.satuan);
-        d.add("hpp", it.hpp);
-        d.add("harga", it.harga);
-        d.add("isi", it.isi);
+        d.add("pid", it.produk.id);
+        d.add("kode", &it.produk.kode);
+        d.add("barcode", &it.produk.barcode);
+        d.add("nama", &it.produk.nama);
+        d.add("satuan", &it.produk.satuan);
+        d.add("hpp", it.produk.hpp);
+        d.add("harga", it.produk.harga);
+        d.add("isi", it.produk.isi);
         d.add("qty", it.qty);
         d.add("bruto", br.bruto());
         d.add("pot", it.pot);
@@ -750,7 +927,7 @@ fn simpan_inner(
         d.with(|p| conn.execute_named(&sql, p))?;
     }
 
-    if tenor > 1 {
+    if tenor > 1 && nonanggota.is_none() {
         let jadwal = angsuran::hitung(&req.no_transaksi, hari, tot.total, tenor)
             .map_err(AppError::validation)?;
         for a in &jadwal {
@@ -773,7 +950,7 @@ fn simpan_inner(
         }
     }
 
-    if !opsi.demo {
+    if !opsi.demo && koreksi.is_none() {
         conn.execute_named(
             "UPDATE MOB_NOMOR SET USED_AT = SYSTIMESTAMP WHERE NO_TRANSAKSI = :n",
             &[("n", &req.no_transaksi)],
@@ -792,7 +969,7 @@ fn simpan_inner(
     Ok(f)
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
+pub(super) fn hex_digest(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
@@ -891,13 +1068,25 @@ pub fn muat(conn: &Connection, no: &str) -> AppResult<Option<FakturResp>> {
         });
     }
 
-    if f.tenor > 1 {
-        let sql = format!(
+    if f.ket_bayar == "PIUTANG" || f.tenor > 1 {
+        let sql = if f.ket_bayar == "PIUTANG" {
+            format!(
+                "SELECT URUT, JATUH_TEMPO, TO_NUMBER(TO_CHAR(JATUH_TEMPO, 'YYYYMM')), {}, {}, {}
+                 FROM (
+                    SELECT J.*, H.JUMLAH - SUM(J.JUMLAH) OVER (ORDER BY J.URUT) AS SALDO_AKHIR
+                    FROM MOB_PIUTANG_JADWAL J JOIN MOB_PIUTANG_POS H ON H.NO_TRANSAKSI = J.NO_TRANSAKSI
+                    WHERE J.NO_TRANSAKSI = :n
+                 ) ORDER BY URUT",
+                tm("SALDO_AKHIR + JUMLAH"), tm("JUMLAH"), tm("SALDO_AKHIR")
+            )
+        } else {
+            format!(
             "SELECT ANGSURANKE, TANGGALJATUHTEMPO, PERIODE, {}, {}, {} FROM POS_KREDIT_ANGSURAN WHERE NO_TRANSAKSI = :n ORDER BY ANGSURANKE",
             tm("SALDOAWAL"),
             tm("ANGSURAN"),
             tm("SALDOAKHIR")
-        );
+            )
+        };
         for r in conn.query_named(&sql, &[("n", &no)])? {
             let r = r?;
             let jt: NaiveDateTime = r.get(1)?;

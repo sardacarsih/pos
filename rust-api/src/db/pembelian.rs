@@ -360,7 +360,7 @@ fn cek_penerimaan(c: &Connection, tanggal: NaiveDate, hari: NaiveDate) -> AppRes
     faktur::cek_periode(c, tanggal)
 }
 
-fn cek_opname(c: &Connection, kode: &str, tanggal: NaiveDate) -> AppResult<()> {
+pub(super) fn cek_opname(c: &Connection, kode: &str, tanggal: NaiveDate) -> AppResult<()> {
     let ada: i64 = c.query_row_as_named(
         "SELECT COUNT(*) FROM POS_STOCKOPNAME WHERE KODE_BARANG=:k AND TANGGAL>=:t AND ROWNUM=1",
         &[("k", &kode), ("t", &tanggal)],

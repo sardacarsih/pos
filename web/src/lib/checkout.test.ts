@@ -27,4 +27,13 @@ describe('checkout', () => {
    await expect(submitDraft(user,pending)).rejects.toThrow('limit'); expect(readDraft(user)).toBeNull();
  });
  it('isolates drafts by user and role', () => { saveDraft(user,draft); expect(readDraft({...user,id:8})).toBeNull(); expect(readDraft({...user,role:'ANGGOTA'})).toBeNull(); });
+ it('replays a nonmember credit invoice with the saved POS identity and payment method', async () => {
+   const pending: Draft = { ...draft, nik: '', nomor: 'BBM-1', pelanggan_pos_id: 23, metode_bayar: 'KREDIT', uang_bayar: undefined };
+   saveDraft(user, pending);
+   vi.mocked(api).mockRejectedValueOnce(new ApiError('tidak ada', 404)).mockResolvedValueOnce({ no_transaksi: 'BBM-1' });
+   await submitDraft(user, readDraft(user)!);
+   expect(api).toHaveBeenLastCalledWith('/faktur', expect.objectContaining({
+     body: { no_transaksi: 'BBM-1', nik: '', tenor: 1, pelanggan_pos_id: 23, metode_bayar: 'KREDIT', baris: draft.baris }
+   }));
+ });
 });

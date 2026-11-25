@@ -68,3 +68,6 @@ Untuk offline kelak: antrean lokal faktur bernomor yang sudah diterbitkan, kontr
 ## Tagihan vs Rekap
 
 `GET /api/v1/admin/tagihan-vs-rekap?periode=202603&remise=1` hanya untuk ADMIN; remise 1 = Remise I, 2 = Remise II, 3 = Bulanan. Tagihan Waserda berasal dari cursor `rekap_NIK` pada `FINANCE.TAGIHAN_ALL`; rekap adalah jumlah penjualan kredit dalam rentang tanggal terpilih. Selisih adalah tagihan dikurangi rekap, dan bukan otomatis kesalahan. Endpoint tidak mengubah data.
+
+
+Prosedur rilis Penjualan Web mengikuti urutan migrasi Oracle, API, lalu web. Jalankan `pos-api migrate` di staging untuk memasang arsip dan izin transaksi `MOB_JUAL_*` serta memperbarui trigger faktur nonanggota. Jalankan `cargo test --test penjualan_oracle -- --nocapture` dengan `POS_TEST_ORACLE_PENJUALAN` menunjuk skema Oracle kosong dan sekali pakai. Verifikasi juga faktur lama dan status penagihan di staging sebelum menerapkan migrasi ke produksi.

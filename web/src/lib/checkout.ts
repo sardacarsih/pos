@@ -8,6 +8,6 @@ export async function submitDraft(u: User, draft: Draft) {
   const member = u.role === 'ANGGOTA'; const headers = { 'Idempotency-Key': draft.key };
   if (!draft.nomor) { const n = await api<{ no_transaksi: string }>(member ? '/saya/belanja/nomor' : '/transaksi/nomor', { method: 'POST', headers }); draft = { ...draft, nomor: n.no_transaksi }; saveDraft(u, draft); }
   if (!member) { try { const found = await api('/faktur/' + encodeURIComponent(draft.nomor!)); clearDraft(u); return found; } catch (e) { if (!(e instanceof ApiError) || e.status !== 404) throw e; } }
-  const body = { no_transaksi: draft.nomor, nik: draft.nik, tenor: draft.tenor, ...(draft.uang_bayar === undefined ? {} : { uang_bayar: draft.uang_bayar }), baris: draft.baris };
+  const body = { no_transaksi: draft.nomor, nik: draft.nik, tenor: draft.tenor, ...(draft.uang_bayar === undefined ? {} : { uang_bayar: draft.uang_bayar }), ...(draft.pelanggan_pos_id === undefined ? {} : { pelanggan_pos_id: draft.pelanggan_pos_id, metode_bayar: draft.metode_bayar }), baris: draft.baris };
   try { const result = await api(member ? '/saya/belanja' : '/faktur', { method: 'POST', headers, body }); clearDraft(u); return result; } catch (e) { if (e instanceof ApiError && [400, 403, 422].includes(e.status)) clearDraft(u); throw e; }
 }
