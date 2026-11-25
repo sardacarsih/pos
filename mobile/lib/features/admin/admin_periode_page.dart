@@ -33,6 +33,14 @@ String _tanggalTampil(String? tanggal) {
   return '${date.day} ${bulan[date.month - 1]} ${date.year}';
 }
 
+String _statusRentang(Map<String, dynamic> rentang) {
+  if (rentang['ditutup'] == true) return 'Ditutup';
+  final dari = rentang['dari'] != null;
+  final sampai = rentang['sampai'] != null;
+  if (dari && sampai) return 'Terbuka';
+  return dari || sampai ? 'Belum lengkap' : 'Belum diatur';
+}
+
 class _Jadwal {
   const _Jadwal(this.data);
   final Map<String, dynamic> data;
@@ -156,12 +164,17 @@ class _AdminPeriodePageState extends ConsumerState<AdminPeriodePage> {
                 itemCount: _jadwal.length,
                 itemBuilder: (_, index) {
                   final jadwal = _jadwal[index];
-                  final ditutup = _bagian.keys
-                      .where((id) => jadwal.rentang(id)['ditutup'] == true)
-                      .length;
+                  final status = _bagian.keys
+                      .map(jadwal.rentang)
+                      .map(_statusRentang);
+                  final ditutup = status.where((s) => s == 'Ditutup').length;
+                  final terbuka = status.where((s) => s == 'Terbuka').length;
+                  final belumSiap = 3 - ditutup - terbuka;
                   return ListTile(
                     title: Text(jadwal.bulan),
-                    subtitle: Text('${3 - ditutup} terbuka · $ditutup ditutup'),
+                    subtitle: Text(
+                      '$terbuka terbuka · $ditutup ditutup · $belumSiap belum siap',
+                    ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _buka(jadwal),
                   );
@@ -190,6 +203,59 @@ class _DetailPeriode extends StatefulWidget {
 
 class _DetailPeriodeState extends State<_DetailPeriode> {
   late _Jadwal _jadwal = widget.jadwal;
+  bool _memproses = false;
+
+  bool get _bisaKosongkan {
+    final rentang = _bagian.keys.map(_jadwal.rentang);
+    return rentang.every((r) => r['ditutup'] == false) &&
+        rentang.any((r) => r['dari'] != null || r['sampai'] != null);
+  }
+
+  Future<void> _kosongkan() async {
+    final setuju = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Kosongkan jadwal ${_jadwal.bulan}?'),
+        content: const Text(
+          'Semua tanggal Remise 1, Remise 2, dan Bulanan akan dikosongkan. Baris bulan tetap tersedia.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Kosongkan jadwal'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || setuju != true) return;
+    setState(() => _memproses = true);
+    try {
+      final data = await widget.api.delete(
+        '$_endpoint/${_jadwal.periode}',
+        body: {
+          for (final bagian in _bagian.keys) bagian: _jadwal.rentang(bagian),
+        },
+      ) as Map<String, dynamic>;
+      final terbaru = _Jadwal(data);
+      widget.onSimpan(terbaru);
+      if (!mounted) return;
+      setState(() => _jadwal = terbaru);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Jadwal periode dikosongkan.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _memproses = false);
+    }
+  }
 
   Future<void> _ubah(String bagian, String batas) async {
     final hasil = await showDialog<_Jadwal>(
@@ -217,17 +283,19 @@ class _DetailPeriodeState extends State<_DetailPeriode> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_bisaKosongkan)
+            OutlinedButton.icon(
+              onPressed: _memproses ? null : _kosongkan,
+              icon: const Icon(Icons.delete_outline),
+              label: Text(_memproses ? 'Memproses…' : 'Kosongkan jadwal'),
+            ),
           for (final bagian in _bagian.entries)
             Card(
               child: Column(
                 children: [
                   ListTile(
                     title: Text(bagian.value),
-                    subtitle: Text(
-                      _jadwal.rentang(bagian.key)['ditutup'] == true
-                          ? 'Ditutup'
-                          : 'Terbuka',
-                    ),
+                    subtitle: Text(_statusRentang(_jadwal.rentang(bagian.key))),
                   ),
                   for (final batas in _batas.entries)
                     ListTile(
@@ -240,7 +308,9 @@ class _DetailPeriodeState extends State<_DetailPeriode> {
                       trailing: _jadwal.rentang(bagian.key)['ditutup'] == true
                           ? null
                           : const Icon(Icons.edit_outlined),
-                      onTap: _jadwal.rentang(bagian.key)['ditutup'] == true
+                      onTap:
+                          _memproses ||
+                              _jadwal.rentang(bagian.key)['ditutup'] == true
                           ? null
                           : () => _ubah(bagian.key, batas.key),
                     ),

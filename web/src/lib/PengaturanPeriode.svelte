@@ -23,6 +23,41 @@
   let tahun = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Jakarta' }).format());
   let daftar: Jadwal[] = [];
   let loading = false, saving = false, loadError = '', saveError = '', notice = '';
+  const statusRentang = ({ditutup, dari, sampai}: Rentang) =>
+    ditutup ? 'Ditutup' : dari && sampai ? 'Terbuka' : dari || sampai ? 'Belum lengkap' : 'Belum diatur';
+  let dialogHapus: HTMLDialogElement;
+  let hapus: Jadwal | undefined;
+  let hapusError = '';
+  const bisaHapus = (row: Jadwal) =>
+    bagian.every(({ id }) => !row[id].ditutup) &&
+    bagian.some(({ id }) => row[id].dari !== null || row[id].sampai !== null);
+
+  function bukaHapus(row: Jadwal) {
+    hapus = row;
+    hapusError = '';
+    dialogHapus.showModal();
+  }
+
+  async function kosongkan() {
+    if (!hapus || saving) return;
+    const { periode, remise1, remise2, bulanan } = hapus;
+    saving = true;
+    hapusError = '';
+    try {
+      const hasil = await api<Jadwal>(endpoint + '/' + periode, {
+        method: 'DELETE',
+        body: { remise1, remise2, bulanan }
+      });
+      daftar = daftar.map(row => row.periode === periode ? hasil : row);
+      notice = 'Jadwal periode dikosongkan.';
+      dialogHapus.close();
+    } catch (e) {
+      hapusError = (e as Error).message;
+    } finally {
+      saving = false;
+    }
+  }
+
   let peringatan: string[] = [];
   let dialog: HTMLDialogElement;
   let tanggal = '';
@@ -103,10 +138,15 @@
         <tbody>
           {#each daftar as row (row.periode)}
             <tr>
-              <th scope="row">{row.bulan} <small>{row.periode}</small></th>
+              <th scope="row">
+                {row.bulan} <small>{row.periode}</small>
+                {#if bisaHapus(row)}
+                  <button class="secondary hapus" type="button" on:click={() => bukaHapus(row)}>Kosongkan jadwal</button>
+                {/if}
+              </th>
               {#each bagian as grup}
                 <td>
-                  <strong>{row[grup.id].ditutup ? 'Ditutup' : 'Terbuka'}</strong>
+                  <strong>{statusRentang(row[grup.id])}</strong>
                   {#each batas as sisi}
                     <div class="tanggal">
                       <span>{sisi.label}</span>
@@ -151,6 +191,20 @@
   {/if}
 </dialog>
 
+<dialog bind:this={dialogHapus} aria-labelledby="judul-hapus-periode" on:cancel={(e) => { if (saving) e.preventDefault(); }}>
+  {#if hapus}
+    <form on:submit|preventDefault={kosongkan}>
+      <h3 id="judul-hapus-periode">Kosongkan jadwal {hapus.bulan}?</h3>
+      <p>Semua tanggal Remise 1, Remise 2, dan Bulanan akan dikosongkan. Baris bulan tetap tersedia.</p>
+      {#if hapusError}<p class="error" role="alert">{hapusError}</p>{/if}
+      <div class="toolbar">
+        <button class="secondary" type="button" disabled={saving} on:click={() => dialogHapus.close()}>Batal</button>
+        <button class="primary" disabled={saving}>{saving ? 'Memproses…' : 'Kosongkan jadwal'}</button>
+      </div>
+    </form>
+  {/if}
+</dialog>
+
 <style>
   .section-heading, .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .section-heading { justify-content: space-between; }
@@ -159,6 +213,7 @@
   table { width: 100%; min-width: 650px; border-collapse: collapse; }
   th, td { padding: 12px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4dc; }
   td { width: 28%; }
+  .hapus { margin-top: 8px; font-size: .75rem; }
   small { display: block; font-weight: normal; }
   .tanggal { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
   .tanggal button { color: inherit; background: transparent; text-decoration: underline; min-height: 32px; }

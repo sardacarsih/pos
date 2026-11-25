@@ -2,7 +2,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
 };
-use chrono::{Months, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use oracle::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +91,14 @@ pub(super) struct Ubah {
     sebelumnya: Rentang,
     #[serde(default)]
     konfirmasi: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Kosongkan {
+    remise1: Rentang,
+    remise2: Rentang,
+    bulanan: Rentang,
 }
 
 #[derive(Serialize)]
@@ -211,11 +219,8 @@ pub(super) async fn ubah(
     Path(periode): Path<i32>,
     Json(form): Json<Ubah>,
 ) -> AppResult<Json<Hasil>> {
-    use chrono::Datelike;
     auth.peran(&[Role::Admin])?;
-    let bulan = NaiveDate::from_ymd_opt(periode / 100, (periode % 100) as u32, 1)
-        .filter(|d| (2000..=2100).contains(&d.year()))
-        .ok_or_else(|| AppError::validation("Periode tidak valid"))?;
+    let bulan = bulan_periode(periode)?;
     if form
         .tanggal
         .is_some_and(|d| !(1..=9999).contains(&d.year()))
@@ -244,7 +249,13 @@ pub(super) async fn ubah(
     Ok(Json(hasil))
 }
 
-fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> AppResult<Hasil> {
+fn bulan_periode(periode: i32) -> AppResult<NaiveDate> {
+    NaiveDate::from_ymd_opt(periode / 100, (periode % 100) as u32, 1)
+        .filter(|d| (2000..=2100).contains(&d.year()))
+        .ok_or_else(|| AppError::validation("Periode tidak valid"))
+}
+
+fn kunci_jadwal(c: &Connection) -> AppResult<()> {
     // Serialize schedule edits, including absent rows and writers in BackOffice.
     c.execute(
         "LOCK TABLE POS_PERIODE IN SHARE ROW EXCLUSIVE MODE NOWAIT",
@@ -254,6 +265,139 @@ fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> Ap
         Some(54) => AppError::Conflict("Jadwal sedang diubah. Muat ulang dan coba lagi.".into()),
         _ => e.into(),
     })?;
+    Ok(())
+}
+
+fn batas_pemakaian(jadwal: &Jadwal, bulan: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let mut mulai = bulan;
+    let mut akhir = (bulan + Months::new(1)).pred_opt().unwrap();
+    for rentang in [jadwal.remise1, jadwal.remise2, jadwal.bulanan] {
+        for tanggal in [rentang.dari, rentang.sampai].into_iter().flatten() {
+            mulai = mulai.min(tanggal);
+            akhir = akhir.max(tanggal);
+        }
+    }
+    (mulai, akhir)
+}
+
+fn pastikan_belum_dipakai(c: &Connection, jadwal: &Jadwal, bulan: NaiveDate) -> AppResult<()> {
+    let (awal, akhir) = batas_pemakaian(jadwal, bulan);
+    let (hari, _) = db::faktur::sekarang(c)?;
+    if (awal..=akhir).contains(&hari) {
+        return Err(AppError::Conflict(
+            "Jadwal mencakup hari ini dan tidak bisa dikosongkan.".into(),
+        ));
+    }
+    // NOWAIT keeps an ongoing posting or closing from racing the usage check.
+    c.execute(
+        "LOCK TABLE POS_PENJUALAN, MOB_JUAL_AUDIT, FIN_PINJAMAN, POS_KREDIT_ANGSURAN,
+                    FIN_PINJAMAN_DETAIL, FIN_TAGIHAN_WASERDA, FIN_TAGIHAN_PINJAMAN IN SHARE MODE NOWAIT",
+        &[],
+    )
+    .map_err(|e| match e.oci_code() {
+        Some(54) => AppError::Conflict("Data transaksi sedang diproses. Coba lagi.".into()),
+        _ => e.into(),
+    })?;
+    if jadwal_dipakai(c, jadwal.periode, awal, akhir)? {
+        return Err(AppError::Conflict(
+            "Periode sudah dipakai transaksi, angsuran, atau tagihan.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn jadwal_dipakai(
+    c: &Connection,
+    periode: i32,
+    awal: NaiveDate,
+    akhir: NaiveDate,
+) -> AppResult<bool> {
+    let akhir_eksklusif = akhir.succ_opt().filter(|d| d.year() <= 9999);
+    let dipakai: i32 = c.query_row_as_named(
+        "SELECT CASE WHEN
+          EXISTS (SELECT 1 FROM POS_PENJUALAN WHERE TANGGAL >= :awal AND (:akhir IS NULL OR TANGGAL < :akhir))
+          OR EXISTS (SELECT 1 FROM MOB_JUAL_AUDIT WHERE TANGGAL >= :awal AND (:akhir IS NULL OR TANGGAL < :akhir))
+          OR EXISTS (SELECT 1 FROM FIN_PINJAMAN WHERE TANGGAL >= :awal AND (:akhir IS NULL OR TANGGAL < :akhir))
+          OR EXISTS (SELECT 1 FROM POS_KREDIT_ANGSURAN WHERE PERIODE = :periode)
+          OR EXISTS (SELECT 1 FROM FIN_PINJAMAN_DETAIL WHERE PERIODE = :periode)
+          OR EXISTS (SELECT 1 FROM FIN_TAGIHAN_WASERDA WHERE PERIODE = :periode)
+          OR EXISTS (SELECT 1 FROM FIN_TAGIHAN_PINJAMAN WHERE PERIODE = :periode)
+          THEN 1 ELSE 0 END FROM DUAL",
+        &[("awal", &awal), ("akhir", &akhir_eksklusif), ("periode", &periode)],
+    )?;
+    Ok(dipakai != 0)
+}
+
+pub(crate) fn selftest(c: &Connection, hari: NaiveDate) -> AppResult<()> {
+    let periode = hari.year() * 100 + hari.month() as i32;
+    let bulan = bulan_periode(periode)?;
+    let jadwal = baca(c, periode, periode)?
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| Jadwal::kosong(periode));
+    let (awal, akhir) = batas_pemakaian(&jadwal, bulan);
+    jadwal_dipakai(c, periode, awal, akhir)?;
+    Ok(())
+}
+
+pub(super) async fn kosongkan(
+    State(s): State<AppState>,
+    auth: Auth,
+    Path(periode): Path<i32>,
+    Json(form): Json<Kosongkan>,
+) -> AppResult<Json<Jadwal>> {
+    auth.peran(&[Role::Admin])?;
+    let bulan = bulan_periode(periode)?;
+    let user = auth.0.sub;
+    let hasil = db::run(&s.pool, move |c| {
+        let hasil = (|| {
+            kunci_jadwal(c)?;
+            let mut jadwal = baca(c, periode, periode)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| AppError::NotFound("Jadwal belum diatur".into()))?;
+            let rentang = [jadwal.remise1, jadwal.remise2, jadwal.bulanan];
+            if rentang.iter().any(|r| r.ditutup) {
+                return Err(AppError::Conflict(
+                    "Ada bagian periode yang sudah ditutup.".into(),
+                ));
+            }
+            if rentang != [form.remise1, form.remise2, form.bulanan] {
+                return Err(AppError::Conflict(
+                    "Jadwal sudah berubah. Muat ulang dan coba lagi.".into(),
+                ));
+            }
+            if rentang
+                .iter()
+                .all(|r| r.dari.is_none() && r.sampai.is_none())
+            {
+                c.rollback()?;
+                return Ok(jadwal);
+            }
+            pastikan_belum_dipakai(c, &jadwal, bulan)?;
+            c.execute(
+                "UPDATE POS_PERIODE SET R1DARI = NULL, R1SAMPAI = NULL, R2DARI = NULL,
+                 R2SAMPAI = NULL, BDARI = NULL, BSAMPAI = NULL WHERE PERIODE = :periode",
+                &[&periode],
+            )?;
+            jadwal.remise1 = Rentang::default();
+            jadwal.remise2 = Rentang::default();
+            jadwal.bulanan = Rentang::default();
+            c.commit()?;
+            tracing::info!(user, periode, "Jadwal periode dikosongkan");
+            Ok(jadwal)
+        })();
+        if hasil.is_err() {
+            c.rollback()?;
+        }
+        hasil
+    })
+    .await?;
+    Ok(Json(hasil))
+}
+
+fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> AppResult<Hasil> {
+    kunci_jadwal(c)?;
     let mut sekitar = baca(c, prev, next)?;
     let tersimpan = sekitar
         .iter()
@@ -279,7 +423,15 @@ fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> Ap
     if *tanggal == form.tanggal {
         return Ok(Hasil::Disimpan { jadwal });
     }
-    *tanggal = form.tanggal;
+    if form.tanggal.is_none() {
+        // Check the previous dates before clearing one boundary.
+        pastikan_belum_dipakai(c, &jadwal, bulan_periode(periode)?)?;
+    }
+    let rentang = jadwal.rentang(form.bagian);
+    match form.batas {
+        Batas::Dari => rentang.dari = form.tanggal,
+        Batas::Sampai => rentang.sampai = form.tanggal,
+    }
     if [jadwal.remise1, jadwal.remise2, jadwal.bulanan]
         .iter()
         .any(|r| matches!((r.dari, r.sampai), (Some(d), Some(s)) if d > s))
@@ -325,6 +477,22 @@ fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> Ap
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cek_pemakaian_mencakup_bulan_dan_batas_jadwal_lintas_bulan() {
+        let bulan = bulan_periode(202702).unwrap();
+        let mut jadwal = Jadwal::kosong(202702);
+        assert_eq!(
+            batas_pemakaian(&jadwal, bulan),
+            (bulan, NaiveDate::from_ymd_opt(2027, 2, 28).unwrap())
+        );
+        jadwal.remise1.dari = NaiveDate::from_ymd_opt(2027, 1, 28);
+        jadwal.bulanan.sampai = NaiveDate::from_ymd_opt(2027, 3, 3);
+        assert_eq!(
+            batas_pemakaian(&jadwal, bulan),
+            (jadwal.remise1.dari.unwrap(), jadwal.bulanan.sampai.unwrap())
+        );
+    }
 
     #[test]
     fn tanggal_kosong_harus_dikirim_secara_eksplisit() {

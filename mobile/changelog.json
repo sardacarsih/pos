@@ -1,5 +1,13 @@
 [
   {
+    "versionName": "1.0.16",
+    "versionCode": 17,
+    "tanggal": "2026-11-25",
+    "perubahan": [
+      "Admin dapat mengosongkan jadwal periode yang belum dipakai. Jadwal yang kosong atau belum lengkap ditandai di Pengaturan Periode."
+    ]
+  },
+  {
     "versionName": "1.0.15",
     "versionCode": 16,
     "tanggal": "2026-11-25",
