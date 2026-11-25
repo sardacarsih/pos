@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Lock, LockOpen } from '@lucide/svelte';
   import { api, query } from './api';
 
   const bagian = [
@@ -145,8 +146,20 @@
                 {/if}
               </th>
               {#each bagian as grup}
+                {@const status = statusRentang(row[grup.id])}
                 <td>
-                  <strong>{statusRentang(row[grup.id])}</strong>
+                  {#if status === 'Terbuka' || status === 'Ditutup'}
+                    <strong class="status-jadwal" class:tertutup={status === 'Ditutup'}>
+                      {#if status === 'Ditutup'}
+                        <Lock size={14} aria-hidden="true" />
+                      {:else}
+                        <LockOpen size={14} aria-hidden="true" />
+                      {/if}
+                      {status}
+                    </strong>
+                  {:else}
+                    <span>{status}</span>
+                  {/if}
                   {#each batas as sisi}
                     <div class="tanggal">
                       <span>{sisi.label}</span>
@@ -215,6 +228,24 @@
   td { width: 28%; }
   .hapus { margin-top: 8px; font-size: .75rem; }
   small { display: block; font-weight: normal; }
+  .status-jadwal {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: .2rem .55rem;
+    font-size: .8rem;
+  }
+  .status-jadwal.tertutup {
+    border-color: transparent;
+    border-radius: .35rem;
+    background: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, currentColor 8%, transparent) 0 4px,
+      color-mix(in srgb, currentColor 15%, transparent) 4px 5px
+    );
+  }
   .tanggal { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
   .tanggal button { color: inherit; background: transparent; text-decoration: underline; min-height: 32px; }
   dialog { width: min(420px, calc(100% - 32px)); border: 0; padding: 24px; border-radius: 16px; }
