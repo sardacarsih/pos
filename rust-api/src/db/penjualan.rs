@@ -153,7 +153,7 @@ fn kelayakan(c: &Connection, f: &faktur::FakturResp, s: &Value) -> AppResult<()>
         .tanggal
         .parse()
         .map_err(|_| conflict("Tanggal faktur tidak valid"))?;
-    faktur::cek_periode(c, tanggal)?;
+    faktur::cek_periode_untuk_status(c, tanggal, &f.status)?;
     if !matches!(f.jenis_bayar.as_str(), "TUNAI" | "KREDIT") {
         return Err(conflict("Metode pembayaran lama tidak dapat diverifikasi"));
     }

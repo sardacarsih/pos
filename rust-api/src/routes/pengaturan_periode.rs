@@ -66,7 +66,7 @@ impl Jadwal {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Bagian {
     Remise1,
@@ -99,6 +99,14 @@ pub(super) struct Kosongkan {
     remise1: Rentang,
     remise2: Rentang,
     bulanan: Rentang,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UbahStatus {
+    bagian: Bagian,
+    ditutup: bool,
+    sebelumnya: Rentang,
 }
 
 #[derive(Serialize)]
@@ -337,6 +345,7 @@ pub(crate) fn selftest(c: &Connection, hari: NaiveDate) -> AppResult<()> {
         .unwrap_or_else(|| Jadwal::kosong(periode));
     let (awal, akhir) = batas_pemakaian(&jadwal, bulan);
     jadwal_dipakai(c, periode, awal, akhir)?;
+    sudah_ditagih(c, periode, 3)?;
     Ok(())
 }
 
@@ -394,6 +403,91 @@ pub(super) async fn kosongkan(
     })
     .await?;
     Ok(Json(hasil))
+}
+
+pub(super) async fn ubah_status(
+    State(s): State<AppState>,
+    auth: Auth,
+    Path(periode): Path<i32>,
+    Json(form): Json<UbahStatus>,
+) -> AppResult<Json<Jadwal>> {
+    auth.peran(&[Role::Admin])?;
+    bulan_periode(periode)?;
+    let user = auth.0.sub;
+    let jadwal = db::run(&s.pool, move |c| {
+        let hasil = simpan_status(c, periode, &form).and_then(|(jadwal, berubah)| {
+            c.commit()?;
+            if berubah {
+                tracing::info!(user, periode, bagian = ?form.bagian, ditutup = form.ditutup, "Status periode diubah dari web");
+            }
+            Ok(jadwal)
+        });
+        if hasil.is_err() {
+            c.rollback()?;
+        }
+        hasil
+    }).await?;
+    Ok(Json(jadwal))
+}
+
+fn cek_status(rentang: Rentang, form: &UbahStatus) -> AppResult<bool> {
+    // A retry already applied to the original dates succeeds safely.
+    if rentang.dari != form.sebelumnya.dari || rentang.sampai != form.sebelumnya.sampai {
+        return Err(AppError::Conflict(
+            "Jadwal periode sudah berubah. Muat ulang dan coba lagi.".into(),
+        ));
+    }
+    if rentang.ditutup == form.ditutup {
+        return Ok(false);
+    }
+    if !matches!((rentang.dari, rentang.sampai), (Some(dari), Some(sampai)) if dari <= sampai) {
+        return Err(AppError::validation(
+            "Lengkapi rentang tanggal periode terlebih dahulu.",
+        ));
+    }
+    Ok(true)
+}
+
+fn sudah_ditagih(c: &Connection, periode: i32, remise: i32) -> AppResult<bool> {
+    let sudah_ditagih: i32 = c.query_row_as_named(
+        "SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM FIN_TAGIHAN_WASERDA WHERE PERIODE = :periode AND REMISE = :remise
+             ) OR (:remise = 3 AND EXISTS (
+                SELECT 1 FROM FIN_TAGIHAN_PINJAMAN WHERE PERIODE = :periode
+             )) THEN 1 ELSE 0 END FROM DUAL",
+        &[("periode", &periode), ("remise", &remise)],
+    )?;
+    Ok(sudah_ditagih != 0)
+}
+
+fn simpan_status(c: &Connection, periode: i32, form: &UbahStatus) -> AppResult<(Jadwal, bool)> {
+    kunci_jadwal(c)?;
+    let mut jadwal = baca(c, periode, periode)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::NotFound("Jadwal belum diatur".into()))?;
+    let rentang = jadwal.rentang(form.bagian);
+    if !cek_status(*rentang, form)? {
+        return Ok((jadwal, false));
+    }
+    let (kolom, remise) = match form.bagian {
+        Bagian::Remise1 => ("REMISE1", 1),
+        Bagian::Remise2 => ("REMISE2", 2),
+        Bagian::Bulanan => ("BULANAN", 3),
+    };
+    if !form.ditutup && sudah_ditagih(c, periode, remise)? {
+        return Err(AppError::Conflict(
+            "Tagihan sudah terbentuk. Pembukaan kembali memerlukan penanganan di BackOffice."
+                .into(),
+        ));
+    }
+    let flag = if form.ditutup { "Y" } else { "T" };
+    c.execute(
+        &format!("UPDATE POS_PERIODE SET {kolom} = :flag WHERE PERIODE = :periode"),
+        &[&flag, &periode],
+    )?;
+    rentang.ditutup = form.ditutup;
+    Ok((jadwal, true))
 }
 
 fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> AppResult<Hasil> {
@@ -477,6 +571,46 @@ fn simpan(c: &Connection, periode: i32, prev: i32, next: i32, form: &Ubah) -> Ap
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ubah_status_memerlukan_jadwal_valid_dan_mengenali_retry() {
+        let terbuka = Rentang {
+            dari: NaiveDate::from_ymd_opt(2026, 11, 1),
+            sampai: NaiveDate::from_ymd_opt(2026, 11, 15),
+            ditutup: false,
+        };
+        let tutup = UbahStatus {
+            bagian: Bagian::Remise1,
+            ditutup: true,
+            sebelumnya: terbuka,
+        };
+        assert!(cek_status(terbuka, &tutup).unwrap());
+        let ditutup = Rentang {
+            ditutup: true,
+            ..terbuka
+        };
+        assert!(!cek_status(ditutup, &tutup).unwrap());
+        let buka = UbahStatus {
+            ditutup: false,
+            sebelumnya: ditutup,
+            ..tutup
+        };
+        assert!(cek_status(ditutup, &buka).unwrap());
+        let kosong = Rentang::default();
+        let tutup_kosong = UbahStatus {
+            ditutup: true,
+            sebelumnya: kosong,
+            ..buka
+        };
+        assert!(matches!(
+            cek_status(kosong, &tutup_kosong),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            cek_status(terbuka, &tutup_kosong),
+            Err(AppError::Conflict(_))
+        ));
+    }
 
     #[test]
     fn cek_pemakaian_mencakup_bulan_dan_batas_jadwal_lintas_bulan() {

@@ -26,6 +26,38 @@
   let loading = false, saving = false, loadError = '', saveError = '', notice = '';
   const statusRentang = ({ditutup, dari, sampai}: Rentang) =>
     ditutup ? 'Ditutup' : dari && sampai ? 'Terbuka' : dari || sampai ? 'Belum lengkap' : 'Belum diatur';
+  let dialogStatus: HTMLDialogElement;
+  let ubahStatus: { jadwal: Jadwal; grup: Bagian } | undefined;
+  let statusError = '';
+
+  function pilihStatus(jadwal: Jadwal, grup: Bagian) {
+    ubahStatus = { jadwal, grup };
+    statusError = '';
+    dialogStatus.showModal();
+  }
+
+  async function simpanStatus() {
+    if (!ubahStatus || saving) return;
+    const { jadwal, grup } = ubahStatus;
+    const sebelumnya = jadwal[grup.id];
+    const ditutup = !sebelumnya.ditutup;
+    saving = true;
+    statusError = '';
+    try {
+      const hasil = await api<Jadwal>(endpoint + '/' + jadwal.periode + '/status', {
+        method: 'PUT',
+        body: { bagian: grup.id, ditutup, sebelumnya }
+      });
+      daftar = daftar.map(row => row.periode === jadwal.periode ? hasil : row);
+      notice = `${grup.label} ${jadwal.bulan} ${ditutup ? 'ditutup' : 'dibuka'}.`;
+      dialogStatus.close();
+    } catch (e) {
+      statusError = (e as Error).message;
+    } finally {
+      saving = false;
+    }
+  }
+
   let dialogHapus: HTMLDialogElement;
   let hapus: Jadwal | undefined;
   let hapusError = '';
@@ -171,6 +203,13 @@
                       {/if}
                     </div>
                   {/each}
+                  {#if row[grup.id].dari && row[grup.id].sampai}
+                    <button class="secondary aksi-status" type="button"
+                      aria-label={`${row[grup.id].ditutup ? 'Buka' : 'Tutup'} ${grup.label} ${row.bulan}`}
+                      on:click={() => pilihStatus(row, grup)}>
+                      {row[grup.id].ditutup ? 'Buka periode' : 'Tutup periode'}
+                    </button>
+                  {/if}
                 </td>
               {/each}
             </tr>
@@ -204,6 +243,23 @@
   {/if}
 </dialog>
 
+<dialog bind:this={dialogStatus} aria-labelledby="judul-status-periode" on:cancel={(e) => { if (saving) e.preventDefault(); }}>
+  {#if ubahStatus}
+    {@const ditutup = ubahStatus.jadwal[ubahStatus.grup.id].ditutup}
+    {@const aksi = ditutup ? 'Buka' : 'Tutup'}
+    <form on:submit|preventDefault={simpanStatus}>
+      <h3 id="judul-status-periode">{aksi} {ubahStatus.grup.label} · {ubahStatus.jadwal.bulan} {Math.floor(ubahStatus.jadwal.periode / 100)}?</h3>
+      <p>{ditutup ? 'Transaksi dapat dilanjutkan sesuai jadwal periode.' : 'Transaksi untuk bagian periode ini akan diblokir. Anda dapat membukanya kembali sebelum menjalankan Tutup Buku di BackOffice.'}</p>
+      <p>Tindakan ini hanya mengubah status periode. Tagihan dan pembayaran tetap seperti semula.</p>
+      {#if statusError}<p class="error" role="alert">{statusError}</p>{/if}
+      <div class="toolbar">
+        <button class="secondary" type="button" disabled={saving} on:click={() => dialogStatus.close()}>Batal</button>
+        <button class="primary" disabled={saving}>{saving ? 'Memproses…' : aksi + ' periode'}</button>
+      </div>
+    </form>
+  {/if}
+</dialog>
+
 <dialog bind:this={dialogHapus} aria-labelledby="judul-hapus-periode" on:cancel={(e) => { if (saving) e.preventDefault(); }}>
   {#if hapus}
     <form on:submit|preventDefault={kosongkan}>
@@ -226,7 +282,7 @@
   table { width: 100%; min-width: 650px; border-collapse: collapse; }
   th, td { padding: 12px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4dc; }
   td { width: 28%; }
-  .hapus { margin-top: 8px; font-size: .75rem; }
+  .hapus, .aksi-status { margin-top: 8px; font-size: .75rem; }
   small { display: block; font-weight: normal; }
   .status-jadwal {
     display: inline-flex;

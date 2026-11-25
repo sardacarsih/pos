@@ -61,10 +61,18 @@ fn validasi_periode(periode: i64, tutup: Option<&str>, max: Option<i64>) -> AppR
 /// Periode harus terbuka: tanggal berada dalam rentang bulanan (BDARI..BSAMPAI) sebuah baris POS_PERIODE,
 /// remise untuk tanggal itu belum 'Y', dan periode <= MAX(PERIODE). Fail closed.
 pub fn cek_periode(conn: &Connection, tanggal: NaiveDate) -> AppResult<()> {
+    cek_periode_untuk_status(conn, tanggal, "")
+}
+
+pub(super) fn cek_periode_untuk_status(
+    conn: &Connection,
+    tanggal: NaiveDate,
+    status_anggota: &str,
+) -> AppResult<()> {
     let sql = format!(
         "SELECT PERIODE, REMISE1, REMISE2, \
                 TO_DATE(R1DARI, {TGL}), TO_DATE(R1SAMPAI, {TGL}), \
-                TO_DATE(R2DARI, {TGL}), TO_DATE(R2SAMPAI, {TGL}) \
+                TO_DATE(R2DARI, {TGL}), TO_DATE(R2SAMPAI, {TGL}), BULANAN \
          FROM POS_PERIODE \
          WHERE :tgl BETWEEN TO_DATE(BDARI, {TGL}) AND TO_DATE(BSAMPAI, {TGL}) \
          ORDER BY PERIODE DESC FETCH FIRST 1 ROWS ONLY"
@@ -89,6 +97,15 @@ pub fn cek_periode(conn: &Connection, tanggal: NaiveDate) -> AppResult<()> {
         rentang(tgl(5)?, tgl(6)?),
     );
     let tutup: Option<String> = r.get(if remise == 1 { 1 } else { 2 })?;
+    if status_anggota.trim().eq_ignore_ascii_case("BULANAN") {
+        let bulanan: Option<String> = r.get(7)?;
+        if bulanan.is_some_and(|flag| flag.trim().eq_ignore_ascii_case("Y")) {
+            return Err(AppError::rule(
+                "PERIODE_TUTUP",
+                format!("Periode bulanan {periode} telah ditutup"),
+            ));
+        }
+    }
     let max: Option<i64> = conn.query_row_as("SELECT MAX(PERIODE) FROM POS_PERIODE", &[])?;
     validasi_periode(periode, tutup.as_deref(), max)
 }
@@ -796,6 +813,8 @@ pub(super) fn simpan_inner(
             super::penjualan::cek_periode_tagihan(conn, a.jatuh_tempo)?;
         }
     }
+
+    cek_periode_untuk_status(conn, hari, &status)?;
 
     // --- tulis ---
     let ang_header = calc::angsuran_header(tot.total, tenor);

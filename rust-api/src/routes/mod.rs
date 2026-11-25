@@ -303,6 +303,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/admin/periode", get(admin::periode_list))
         .route("/api/v1/admin/pengaturan-periode", get(pengaturan_periode::daftar))
         .route("/api/v1/admin/pengaturan-periode/{periode}", patch(pengaturan_periode::ubah).delete(pengaturan_periode::kosongkan))
+        .route("/api/v1/admin/pengaturan-periode/{periode}/status", put(pengaturan_periode::ubah_status))
         .route("/api/v1/admin/rekap-anggota", get(admin::rekap_anggota))
         .route("/api/v1/admin/tagihan-vs-rekap", get(admin::tagihan_vs_rekap))
         .route(
