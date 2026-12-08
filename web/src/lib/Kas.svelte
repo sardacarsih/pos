@@ -126,7 +126,7 @@
   function tarik() {
     void jalan(async () => {
       const r = await api<Record<string, number>>('/kas/tarik', { method: 'POST', body: { dari: tarikDari, sampai: tarikSampai }, userId: user.id });
-      pesan = `Tarik selesai: penjualan ${r.penjualan}, bayar supplier ${r.beli_bayar}, pinjaman ${r.pinjaman} mutasi baru/koreksi.`;
+      pesan = `Tarik selesai: penjualan ${r.penjualan}, bayar supplier ${r.beli_bayar}, pinjaman ${r.pinjaman}, TBS ${r.tbs} mutasi baru/koreksi.`;
       await segarkan();
     });
   }
@@ -218,7 +218,7 @@
 
   <div class="panel beli-panel" id="kas-panel-tarik" role="tabpanel" aria-labelledby="kas-tab-tarik" hidden={tab !== 'tarik'}>
     <h2>Tarik transaksi dari modul lain</h2>
-    <p class="kas-muted">Menyalin penjualan tunai (per hari), pembayaran supplier, dan pencairan pinjaman ke akun default. Penarikan dapat diulang karena hanya selisih yang dicatat, termasuk koreksi bila transaksi asal diubah atau dihapus.</p>
+    <p class="kas-muted">Menyalin penjualan tunai (per hari), pembayaran supplier, dan pencairan pinjaman ke akun default, serta pembayaran TBS ke akun kas yang dipilih saat bayar. Penarikan dapat diulang karena hanya selisih yang dicatat, termasuk koreksi bila transaksi asal diubah atau dihapus.</p>
     <form class="beli-filter kas-filter" on:submit|preventDefault={tarik}>
       <label>Dari <input type="date" required max={tarikSampai} bind:value={tarikDari} /></label>
       <label>Sampai <input type="date" required min={tarikDari} max={hariIni()} bind:value={tarikSampai} /></label>

@@ -21,7 +21,7 @@ export type Badge = Partial<Record<JenisBadge, number>>;
 export const MAKS_BOTTOM_NAV = 5;
 
 /** Semua id view yang dikenali router di +page.svelte. */
-export const VIEW_DIKENAL = ['dashboard', 'belanja', 'riwayat', 'kartu', 'profil', 'users', 'anggota-admin', 'produk', 'persediaan', 'harga', 'rekap', 'tagihan-rekap', 'pembelian', 'kas', 'pinjaman'] as const;
+export const VIEW_DIKENAL = ['dashboard', 'belanja', 'riwayat', 'kartu', 'profil', 'users', 'anggota-admin', 'produk', 'persediaan', 'harga', 'rekap', 'tagihan-rekap', 'pembelian', 'kas', 'pinjaman', 'tbs-swadaya'] as const;
 
 const AKUN: Kelompok = { judul: 'Akun', item: [{ id: 'profil', label: 'Profil', ikon: 'profil' }] };
 const PINJAMAN: ItemMenu = { id: 'pinjaman', label: 'Pinjaman', ikon: 'pinjaman' };
@@ -51,7 +51,7 @@ const MENU: Record<Role, Menu> = {
       { judul: 'Pantau', item: [{ id: 'persediaan', label: 'Persediaan', pendek: 'Stok', ikon: 'stokHabis', badge: 'stok_habis' }, { id: 'harga', label: 'Harga ≤ HPP', ikon: 'hargaRendah', badge: 'harga_rendah' }] },
       { judul: 'Katalog', item: [{ id: 'produk', label: 'Katalog produk', ikon: 'produk' }] },
       { judul: 'Pengadaan', item: [PEMBELIAN] },
-      { judul: 'Anggota & keuangan', item: [{ id: 'rekap', label: 'Rekap anggota', pendek: 'Rekap', ikon: 'rekap' }, { id: 'tagihan-rekap', label: 'Tagihan vs Rekap', ikon: 'tagihan' }, { id: 'kas', label: 'Kas & Bank', pendek: 'Kas', ikon: 'kas' }, PINJAMAN] },
+      { judul: 'Anggota & keuangan', item: [{ id: 'rekap', label: 'Rekap anggota', pendek: 'Rekap', ikon: 'rekap' }, { id: 'tagihan-rekap', label: 'Tagihan vs Rekap', ikon: 'tagihan' }, { id: 'kas', label: 'Kas & Bank', pendek: 'Kas', ikon: 'kas' }, { id: 'tbs-swadaya', label: 'TBS Swadaya', pendek: 'TBS', ikon: 'pembelian' }, PINJAMAN] },
       { judul: 'Pengelolaan', item: [{ id: 'users', label: 'Pengguna', ikon: 'pengguna' }, { id: 'anggota-admin', label: 'Anggota Koperasi', ikon: 'pengguna' }] },
       AKUN
     ],

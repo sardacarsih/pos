@@ -17,6 +17,7 @@ pub mod push;
 pub mod rekap;
 pub mod supplier;
 pub mod tagihan_rekap;
+pub mod tbs;
 pub mod user;
 
 use std::{sync::Arc, time::Duration};
@@ -92,6 +93,7 @@ pub fn migrate(conn: &Connection) -> AppResult<usize> {
     done += pembelian::migrate(conn)?;
     done += kas::migrate(conn)?;
     done += pinjaman::migrate(conn)?;
+    done += tbs::migrate(conn)?;
     Ok(done)
 }
 
