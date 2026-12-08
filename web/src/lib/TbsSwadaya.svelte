@@ -41,6 +41,9 @@
   let galat = '', pesan = '', sibuk = false;
   let petani: Petani[] = [];
   let aturan: Aturan[] = [];
+  // Salinan untuk tab Aturan: pratinjau nota tetap memakai aturan tersimpan (yang dipakai server).
+  let aturanEdit: Aturan[] = [];
+  $: aturanBerubah = aturanEdit.some((a, i) => a.faktor !== aturan[i]?.faktor || a.toleransi !== aturan[i]?.toleransi);
   $: petaniAktif = petani.filter(p => p.aktif);
 
   async function jalan(f: () => Promise<void>) {
@@ -53,6 +56,7 @@
   async function muatMaster() {
     petani = (await api<{ petani: Petani[] }>('/admin/tbs/petani', opsi())).petani;
     aturan = (await api<{ aturan: Aturan[] }>('/admin/tbs/aturan', opsi())).aturan;
+    aturanEdit = aturan.map(a => ({ ...a }));
     akunKas = (await api<{ akun: AkunKas[] }>('/kas/akun', opsi())).akun.filter(a => a.jenis === 'KAS' && a.aktif);
     if (akunTbs && !akunKas.some(a => a.id === akunTbs)) akunTbs = '';
   }
@@ -180,7 +184,10 @@
   }
 
   function simpanAturan() {
-    void jalan(async () => { await api('/admin/tbs/aturan', opsi({ method: 'PUT', body: aturan })); pesan = 'Aturan grading disimpan.'; await muatMaster(); });
+    const salah = aturanEdit.find(a => a.kategori !== RIPE && (typeof a.faktor !== 'number' || typeof a.toleransi !== 'number'
+      || !(a.faktor >= 0 && a.faktor <= 10) || !(a.toleransi >= 0 && a.toleransi <= 100)));
+    if (salah) { galat = `Isi faktor (0–10) dan toleransi (0–100) untuk ${salah.nama}.`; return; }
+    void jalan(async () => { await api('/admin/tbs/aturan', opsi({ method: 'PUT', body: aturanEdit })); pesan = 'Aturan grading disimpan.'; await muatMaster(); });
   }
 
   void jalan(async () => { await muatMaster(); await muatNota(); await muatBayar(); });
@@ -340,13 +347,17 @@
     <form on:submit|preventDefault={simpanAturan}>
       <table class="beli-tabel tbs-aturan">
         <thead><tr><th>Kategori</th><th class="beli-angka">Faktor</th><th class="beli-angka">Toleransi (%)</th></tr></thead>
-        <tbody>{#each aturan as a (a.kategori)}
+        <tbody>{#each aturanEdit as a (a.kategori)}
           <tr><th scope="row">{a.nama}</th>
             <td class="beli-angka">{#if a.kategori === RIPE}—{:else}<input type="number" min="0" max="10" step="0.01" aria-label={'Faktor ' + a.nama} bind:value={a.faktor} />{/if}</td>
             <td class="beli-angka">{#if a.kategori === RIPE}—{:else}<input type="number" min="0" max="100" step="0.1" aria-label={'Toleransi ' + a.nama} bind:value={a.toleransi} />{/if}</td></tr>
         {/each}</tbody>
       </table>
-      <div class="tbs-aksi"><button class="primary" type="submit" disabled={sibuk}>Simpan aturan</button></div>
+      <div class="tbs-aksi">
+        <button class="primary" type="submit" disabled={sibuk || !aturanBerubah}>Simpan aturan</button>
+        <button class="secondary" type="button" disabled={sibuk || !aturanBerubah} on:click={() => (aturanEdit = aturan.map(a => ({ ...a })))}>Batalkan perubahan</button>
+      </div>
+      {#if aturanBerubah}<p class="tbs-muted" role="status">Ada perubahan yang belum disimpan; input nota masih memakai aturan tersimpan.</p>{/if}
     </form>
   </div>
 </div>
