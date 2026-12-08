@@ -398,9 +398,14 @@ pub fn bayar(c: &Connection, u: &Operator, id: i64, p: &BayarReq) -> AppResult<V
             return Err(AppError::validation("Tanggal bayar sebelum tanggal saldo awal akun"));
         }
         kunci_belum_bayar(c, id)?;
+        // Nomor pembayaran naik tiap bayar (REF kas 'TBS-<id>[-n]'); data lama tanpa BAYAR_KE yang pernah
+        // diposting dihitung sebagai pembayaran ke-1.
         let n = c
             .execute_named(
-                "UPDATE MOB_TBS_NOTA SET TGL_BAYAR=:t,BAYAR_USER=:u,AKUN_ID=:a WHERE ID=:id AND TANGGAL<=:t",
+                "UPDATE MOB_TBS_NOTA SET TGL_BAYAR=:t,BAYAR_USER=:u,AKUN_ID=:a,
+                   BAYAR_KE=GREATEST(NVL(BAYAR_KE,0),
+                     (SELECT LEAST(COUNT(*),1) FROM MOB_KAS_MUTASI WHERE SUMBER='TBS' AND REF='TBS-'||:id)) + 1
+                 WHERE ID=:id AND TANGGAL<=:t",
                 &[("t", &p.tanggal), ("u", &u.nama), ("a", &p.akun_id), ("id", &id)],
             )?
             .row_count()?;

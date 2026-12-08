@@ -136,5 +136,13 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     assert_eq!(kas::tarik(&c, &u, &tarik).unwrap()["tbs"], 0);
     tbs::batal_bayar(&c, &u, id).unwrap();
     assert_eq!(saldo(k), sebelum);
+
+    // Bayar ulang di hari yang sama dari akun KAS lain: kas keluar harus di akun baru, akun lama tetap.
+    let k2 = kas::simpan_akun(&c, None, &akun("KAS-TBS", "KAS", 10_000_000, false)).unwrap()["id"].as_i64().unwrap();
+    tbs::bayar(&c, &u, id, &tbs::BayarReq { tanggal: hari, akun_id: k2 }).unwrap();
+    assert_eq!((saldo(k), saldo(k2)), (sebelum, 10_000_000 - 6_646_500));
+    assert_eq!(kas::tarik(&c, &u, &tarik).unwrap()["tbs"], 0);
+    tbs::batal_bayar(&c, &u, id).unwrap();
+    assert_eq!((saldo(k), saldo(k2)), (sebelum, 10_000_000));
     tbs::hapus_nota(&c, id).unwrap();
 }
