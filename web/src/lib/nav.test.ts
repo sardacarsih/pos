@@ -30,7 +30,7 @@ describe('struktur menu', () => {
   it('kasir dan anggota tidak melihat menu admin', () => {
     for (const p of ['KASIR', 'ANGGOTA'] as Role[]) {
       const ids = semuaItem(menuUntuk(p)).map(i => i.id);
-      for (const admin of ['users', 'produk', 'persediaan', 'harga', 'rekap', 'tagihan-rekap', 'pembelian', 'kas']) expect(ids).not.toContain(admin);
+      for (const admin of ['users', 'produk', 'persediaan', 'harga', 'rekap', 'tagihan-rekap', 'pembelian', 'kas', 'tbs-swadaya']) expect(ids).not.toContain(admin);
     }
   });
   it('Stok habis dan Stock opname menjadi tab di Persediaan; menu lama dihapus', () => {

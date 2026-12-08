@@ -12,6 +12,7 @@
   import { api, ApiError, login, logout, restore, clearSession, sesiPembelianOffline } from '$lib/api';
   import Pembelian from '$lib/Pembelian.svelte';
   import Kas from '$lib/Kas.svelte';
+  import TbsSwadaya from '$lib/TbsSwadaya.svelte';
   import Pinjaman from '$lib/Pinjaman.svelte';
   import PinjamanSaya from '$lib/PinjamanSaya.svelte';
   import { sinkronPembelian } from '$lib/pembelianOffline';
@@ -196,6 +197,8 @@
         {#key user.id}<Pembelian {user} online={terhubung}/>{/key}
       {:else if view === 'kas' && user.role === 'ADMIN'}
         {#key user.id}<Kas {user}/>{/key}
+      {:else if view === 'tbs-swadaya' && user.role === 'ADMIN'}
+        {#key user.id}<TbsSwadaya {user}/>{/key}
       {:else if view === 'pinjaman' && user.role === 'ADMIN'}
         {#key user.id}<Pinjaman {user}/>{/key}
       {:else if view === 'pinjaman' && user.role === 'ANGGOTA'}

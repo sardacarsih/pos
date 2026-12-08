@@ -11,6 +11,7 @@ pub mod persediaan;
 pub mod pinjaman;
 pub mod profil;
 pub mod push;
+pub mod tbs;
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -238,6 +239,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/kas/mutasi/{id}/batal", post(kas::batal))
         .route("/api/v1/kas/transfer", post(kas::transfer))
         .route("/api/v1/kas/tarik", post(kas::tarik))
+        .route("/api/v1/admin/tbs/petani", get(tbs::petani).post(tbs::petani_buat))
+        .route("/api/v1/admin/tbs/petani/{id}", put(tbs::petani_ubah))
+        .route("/api/v1/admin/tbs/aturan", get(tbs::aturan).put(tbs::aturan_ubah))
+        .route("/api/v1/admin/tbs/nota", get(tbs::nota).post(tbs::nota_buat))
+        .route("/api/v1/admin/tbs/nota/{id}", get(tbs::nota_detail).put(tbs::nota_ubah).delete(tbs::nota_hapus))
+        .route("/api/v1/admin/tbs/nota/{id}/bayar", post(tbs::bayar))
+        .route("/api/v1/admin/tbs/nota/{id}/batal-bayar", post(tbs::batal_bayar))
         .route("/api/v1/saya/pinjaman", get(pinjaman::saya).post(pinjaman::ajukan))
         .route("/api/v1/saya/pinjaman/simulasi", post(pinjaman::simulasi))
         .route("/api/v1/saya/pinjaman/{id}/batal", post(pinjaman::batal))

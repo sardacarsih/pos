@@ -1,0 +1,457 @@
+//! TBS swadaya (web admin): nota timbang & grading dari POM, dibayar tunai ke petani lewat buku kas (sumber 'TBS').
+use chrono::{NaiveDate, NaiveDateTime};
+use oracle::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{faktur, kas, opt, pembelian::{Operator, transaksi, tulis}};
+use crate::error::{AppError, AppResult};
+
+/// Kategori yang janjangnya = sisa sampel (tidak diinput).
+pub const RIPE: i64 = 3;
+
+pub fn migrate(c: &Connection) -> AppResult<usize> {
+    let mut n = 0;
+    for ddl in include_str!("tbs.sql").replace("\r\n", "\n").split("\n/\n") {
+        match c.execute(ddl.trim(), &[]) {
+            Ok(_) => n += 1,
+            Err(e) if matches!(e.oci_code(), Some(955 | 1408 | 1430)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    // DB lama: CHECK SUMBER MOB_KAS_MUTASI dibuat tanpa 'TBS'. SEARCH_CONDITION bertipe LONG, disaring di Rust.
+    let mut lama = Vec::new();
+    for r in c.query(
+        "SELECT CONSTRAINT_NAME, SEARCH_CONDITION FROM USER_CONSTRAINTS WHERE TABLE_NAME='MOB_KAS_MUTASI' AND CONSTRAINT_TYPE='C'",
+        &[],
+    )? {
+        let r = r?;
+        let syarat: Option<String> = r.get(1)?;
+        if syarat.is_some_and(|s| s.contains("'BELI_BAYAR'") && !s.contains("'TBS'")) {
+            lama.push(r.get::<_, String>(0)?);
+        }
+    }
+    for nama in &lama {
+        c.execute(&format!("ALTER TABLE MOB_KAS_MUTASI DROP CONSTRAINT \"{nama}\""), &[])?;
+    }
+    if !lama.is_empty() {
+        c.execute(
+            "ALTER TABLE MOB_KAS_MUTASI ADD CONSTRAINT CK_MOB_KAS_MUTASI_SUMBER
+             CHECK (SUMBER IN ('PENJUALAN','BELI_BAYAR','PINJAMAN','MANUAL','TRANSFER','TBS'))",
+            &[],
+        )?;
+        n += 1;
+    }
+    c.commit()?;
+    Ok(n)
+}
+
+fn teks(v: &str, panjang: usize, label: &str) -> AppResult<String> {
+    let v = v.trim();
+    if v.is_empty() || v.chars().count() > panjang || v.chars().any(char::is_control) {
+        return Err(AppError::validation(format!("{label} wajib diisi, maksimal {panjang} karakter")));
+    }
+    Ok(v.to_owned())
+}
+
+fn teks_opsional(v: Option<&str>, panjang: usize, label: &str) -> AppResult<Option<String>> {
+    v.map(str::trim).filter(|v| !v.is_empty()).map(|v| teks(v, panjang, label)).transpose()
+}
+
+// ---------- Hitung grading (murni) ----------
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Aturan {
+    pub kategori: i64,
+    pub nama: String,
+    pub faktor: f64,
+    pub toleransi: f64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Baris {
+    pub kategori: i64,
+    pub nama: String,
+    pub janjang: i64,
+    /// Persen dalam per-sepuluh (48 = 4,8%) agar tidak ada float di hasil.
+    pub persen10: i64,
+    pub denda_kg: i64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Hasil {
+    pub baris: Vec<Baris>,
+    pub potongan_kg: i64,
+    pub netto_kg: i64,
+    pub total: i64,
+}
+
+/// persen = janjang/sampel (1 desimal); denda = bulat ke 10 kg dari max(0, persen − toleransi) × faktor × TBS.
+/// Harus sama dengan `web/src/lib/tbs.ts`.
+pub fn hitung(aturan: &[Aturan], sampel: i64, tbs_kg: i64, harga: i64, janjang: &[(i64, i64)]) -> AppResult<Hasil> {
+    if !(1..=100_000).contains(&sampel) || !(1..=1_000_000_000).contains(&tbs_kg) || !(1..=100_000_000).contains(&harga) {
+        return Err(AppError::validation("Sampel, total TBS dan harga harus lebih dari nol"));
+    }
+    let jj = |k: i64| janjang.iter().find(|(kk, _)| *kk == k).map_or(0, |(_, j)| *j);
+    if janjang.iter().any(|(_, j)| *j < 0) {
+        return Err(AppError::validation("Jumlah janjang tidak boleh negatif"));
+    }
+    let lain: i64 = aturan.iter().filter(|a| a.kategori != RIPE).map(|a| jj(a.kategori)).sum();
+    if lain > sampel {
+        return Err(AppError::validation("Jumlah janjang melebihi sampel"));
+    }
+    let mut baris = Vec::new();
+    for a in aturan {
+        let j = if a.kategori == RIPE { sampel - lain } else { jj(a.kategori) };
+        let persen10 = (j * 1000 + sampel / 2) / sampel;
+        let lebih = (persen10 as f64 / 10.0 - a.toleransi).max(0.0);
+        let denda_kg = if a.kategori == RIPE || j == 0 { 0 } else {
+            ((lebih * a.faktor * tbs_kg as f64 / 100.0 / 10.0).round() as i64) * 10
+        };
+        baris.push(Baris { kategori: a.kategori, nama: a.nama.clone(), janjang: j, persen10, denda_kg });
+    }
+    let potongan_kg: i64 = baris.iter().map(|b| b.denda_kg).sum();
+    if potongan_kg > tbs_kg {
+        return Err(AppError::validation("Potongan melebihi total TBS; periksa aturan grading"));
+    }
+    let netto_kg = tbs_kg - potongan_kg;
+    Ok(Hasil { baris, potongan_kg, netto_kg, total: netto_kg * harga })
+}
+
+// ---------- Petani ----------
+
+#[derive(Serialize, Deserialize)]
+pub struct PetaniReq {
+    pub kode: String,
+    pub nama: String,
+    pub no_hp: Option<String>,
+    pub aktif: bool,
+}
+
+pub fn daftar_petani(c: &Connection) -> AppResult<Value> {
+    let mut out = Vec::new();
+    for r in c.query("SELECT ID,KODE,NAMA,NO_HP,AKTIF FROM MOB_TBS_PETANI ORDER BY NAMA", &[])? {
+        let r = r?;
+        out.push(json!({
+            "id": r.get::<_, i64>(0)?, "kode": r.get::<_, String>(1)?, "nama": r.get::<_, String>(2)?,
+            "no_hp": r.get::<_, Option<String>>(3)?, "aktif": r.get::<_, String>(4)? == "Y",
+        }));
+    }
+    Ok(json!({ "petani": out }))
+}
+
+pub fn simpan_petani(c: &Connection, id: Option<i64>, p: &PetaniReq) -> AppResult<Value> {
+    let kode = teks(&p.kode, 20, "Kode petani")?.to_uppercase();
+    let nama = teks(&p.nama, 100, "Nama petani")?;
+    let hp = teks_opsional(p.no_hp.as_deref(), 30, "No. HP")?;
+    let aktif = if p.aktif { "Y" } else { "T" };
+    transaksi(c, || {
+        let r = match id {
+            Some(id) => c
+                .execute_named(
+                    "UPDATE MOB_TBS_PETANI SET KODE=:k,NAMA=:n,NO_HP=:h,AKTIF=:a WHERE ID=:id",
+                    &[("k", &kode), ("n", &nama), ("h", &hp), ("a", &aktif), ("id", &id)],
+                )
+                .and_then(|s| s.row_count())
+                .map(|n| (n > 0).then_some(id)),
+            None => c
+                .execute_named(
+                    "INSERT INTO MOB_TBS_PETANI (KODE,NAMA,NO_HP,AKTIF) VALUES (:k,:n,:h,:a) RETURNING ID INTO :id",
+                    &[("k", &kode), ("n", &nama), ("h", &hp), ("a", &aktif), ("id", &None::<i64>)],
+                )
+                .and_then(|s| s.returned_values::<_, i64>("id"))
+                .map(|v| v.into_iter().next()),
+        };
+        match r {
+            Ok(Some(id)) => Ok(json!({ "id": id })),
+            Ok(None) => Err(AppError::NotFound("Petani tidak ditemukan".into())),
+            Err(e) if e.oci_code() == Some(1) => Err(AppError::Conflict("Kode petani sudah dipakai".into())),
+            Err(e) => Err(e.into()),
+        }
+    })
+}
+
+// ---------- Aturan ----------
+
+pub fn aturan(c: &Connection) -> AppResult<Vec<Aturan>> {
+    let mut out = Vec::new();
+    for r in c.query("SELECT KATEGORI,NAMA,FAKTOR,TOLERANSI FROM MOB_TBS_ATURAN ORDER BY KATEGORI", &[])? {
+        let r = r?;
+        out.push(Aturan { kategori: r.get(0)?, nama: r.get(1)?, faktor: r.get(2)?, toleransi: r.get(3)? });
+    }
+    Ok(out)
+}
+
+pub fn simpan_aturan(c: &Connection, daftar: &[Aturan]) -> AppResult<Value> {
+    transaksi(c, || {
+        for a in daftar {
+            if !(0.0..=10.0).contains(&a.faktor) || !(0.0..=100.0).contains(&a.toleransi) {
+                return Err(AppError::validation(format!("Faktor/toleransi {} tidak valid", a.nama)));
+            }
+            let n = c
+                .execute_named(
+                    "UPDATE MOB_TBS_ATURAN SET FAKTOR=:f,TOLERANSI=:t WHERE KATEGORI=:k",
+                    &[("f", &a.faktor), ("t", &a.toleransi), ("k", &a.kategori)],
+                )?
+                .row_count()?;
+            if n == 0 {
+                return Err(AppError::NotFound("Kategori grading tidak ditemukan".into()));
+            }
+        }
+        Ok(json!({ "ok": true }))
+    })
+}
+
+// ---------- Nota ----------
+
+#[derive(Serialize, Deserialize)]
+pub struct Janjang {
+    pub kategori: i64,
+    pub janjang: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NotaReq {
+    pub petani_id: i64,
+    pub kebun: String,
+    pub disivi: Option<String>,
+    pub tanggal: NaiveDate,
+    pub jam: Option<String>,
+    pub driver: Option<String>,
+    pub no_kendaraan: Option<String>,
+    pub sampel: i64,
+    pub tbs_kg: i64,
+    pub harga: i64,
+    pub janjang: Vec<Janjang>,
+}
+
+#[derive(Deserialize)]
+pub struct FilterNota {
+    pub dari: NaiveDate,
+    pub sampai: NaiveDate,
+    pub petani: Option<i64>,
+    /// BELUM / LUNAS; LUNAS menyaring menurut tanggal bayar, selain itu menurut tanggal nota.
+    pub status: Option<String>,
+}
+
+const KOLOM: &str = "n.ID,n.PETANI_ID,p.KODE,p.NAMA,n.KEBUN,n.DISIVI,n.TANGGAL,n.JAM,n.DRIVER,n.NO_KENDARAAN,n.SAMPEL,
+    n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER";
+
+fn nota_json(r: &oracle::Row) -> AppResult<Value> {
+    let id: i64 = r.get(0)?;
+    Ok(json!({
+        "id": id, "nomor": format!("TBS-{id:06}"), "petani_id": r.get::<_, i64>(1)?,
+        "petani_kode": r.get::<_, String>(2)?, "petani_nama": r.get::<_, String>(3)?,
+        "kebun": r.get::<_, String>(4)?, "disivi": r.get::<_, Option<String>>(5)?,
+        "tanggal": r.get::<_, NaiveDateTime>(6)?.date(), "jam": r.get::<_, Option<String>>(7)?,
+        "driver": r.get::<_, Option<String>>(8)?, "no_kendaraan": r.get::<_, Option<String>>(9)?,
+        "sampel": r.get::<_, i64>(10)?, "tbs_kg": r.get::<_, i64>(11)?, "potongan_kg": r.get::<_, i64>(12)?,
+        "netto_kg": r.get::<_, i64>(13)?, "harga": r.get::<_, i64>(14)?, "total": r.get::<_, i64>(15)?,
+        "tgl_bayar": r.get::<_, Option<NaiveDateTime>>(16)?.map(|d| d.date()),
+        "bayar_user": r.get::<_, Option<String>>(17)?, "dibuat_user": r.get::<_, Option<String>>(18)?,
+    }))
+}
+
+pub fn daftar_nota(c: &Connection, f: &FilterNota) -> AppResult<Value> {
+    if f.dari > f.sampai {
+        return Err(AppError::validation("Rentang tanggal tidak valid"));
+    }
+    let lunas = f.status.as_deref() == Some("LUNAS");
+    let kolom_tgl = if lunas { "n.TGL_BAYAR" } else { "n.TANGGAL" };
+    let sql = format!(
+        "SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID
+         WHERE {kolom_tgl} BETWEEN :dari AND :sampai AND (:petani IS NULL OR n.PETANI_ID=:petani)
+           AND (:status IS NULL OR (:status='LUNAS' AND n.TGL_BAYAR IS NOT NULL) OR (:status='BELUM' AND n.TGL_BAYAR IS NULL))
+         ORDER BY {kolom_tgl},n.ID"
+    );
+    let mut out = Vec::new();
+    for r in c.query_named(&sql, &[("dari", &f.dari), ("sampai", &f.sampai), ("petani", &f.petani), ("status", &f.status)])? {
+        out.push(nota_json(&r?)?);
+    }
+    Ok(json!({ "nota": out }))
+}
+
+pub fn detail_nota(c: &Connection, id: i64) -> AppResult<Value> {
+    let r = opt(c.query_row_named(
+        &format!("SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID WHERE n.ID=:id"),
+        &[("id", &id)],
+    ))?
+    .ok_or_else(|| AppError::NotFound("Nota TBS tidak ditemukan".into()))?;
+    let mut nota = nota_json(&r)?;
+    let mut grading = Vec::new();
+    for r in c.query_named(
+        "SELECT KATEGORI,NAMA,JANJANG,PERSEN,DENDA_KG FROM MOB_TBS_GRADING WHERE NOTA_ID=:id ORDER BY KATEGORI",
+        &[("id", &id)],
+    )? {
+        let r = r?;
+        grading.push(json!({
+            "kategori": r.get::<_, i64>(0)?, "nama": r.get::<_, String>(1)?, "janjang": r.get::<_, i64>(2)?,
+            "persen": r.get::<_, f64>(3)?, "denda_kg": r.get::<_, i64>(4)?,
+        }));
+    }
+    nota["grading"] = json!(grading);
+    Ok(nota)
+}
+
+/// Kunci nota yang belum dibayar.
+fn kunci_belum_bayar(c: &Connection, id: i64) -> AppResult<()> {
+    let r = opt(c.query_row_named("SELECT TGL_BAYAR FROM MOB_TBS_NOTA WHERE ID=:id FOR UPDATE", &[("id", &id)]))?
+        .ok_or_else(|| AppError::NotFound("Nota TBS tidak ditemukan".into()))?;
+    if r.get::<_, Option<NaiveDateTime>>(0)?.is_some() {
+        return Err(AppError::Conflict("Nota sudah dibayar; batalkan pembayaran dahulu".into()));
+    }
+    Ok(())
+}
+
+fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> AppResult<i64> {
+    let kebun = teks(&p.kebun, 100, "Kebun")?;
+    let disivi = teks_opsional(p.disivi.as_deref(), 50, "Disivi")?;
+    let jam = teks_opsional(p.jam.as_deref(), 5, "Jam timbang")?;
+    let driver = teks_opsional(p.driver.as_deref(), 60, "Nama driver")?;
+    let kendaraan = teks_opsional(p.no_kendaraan.as_deref(), 20, "No. kendaraan")?.map(|k| k.to_uppercase());
+    if p.tanggal > faktur::sekarang(c)?.0 {
+        return Err(AppError::validation("Tanggal tidak boleh melewati hari ini"));
+    }
+    let aktif: Option<String> = opt(c.query_row_as_named("SELECT AKTIF FROM MOB_TBS_PETANI WHERE ID=:id", &[("id", &p.petani_id)]))?;
+    if aktif.as_deref() != Some("Y") {
+        return Err(AppError::validation("Petani tidak ditemukan atau tidak aktif"));
+    }
+    let jj: Vec<(i64, i64)> = p.janjang.iter().map(|j| (j.kategori, j.janjang)).collect();
+    let h = hitung(&aturan(c)?, p.sampel, p.tbs_kg, p.harga, &jj)?;
+    let id = match id {
+        Some(id) => {
+            kunci_belum_bayar(c, id)?;
+            c.execute_named(
+                "UPDATE MOB_TBS_NOTA SET PETANI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
+                   SAMPEL=:sp,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
+                &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
+                  ("nk", &kendaraan), ("sp", &p.sampel), ("tb", &p.tbs_kg), ("po", &h.potongan_kg), ("ne", &h.netto_kg),
+                  ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
+            )?;
+            c.execute_named("DELETE FROM MOB_TBS_GRADING WHERE NOTA_ID=:id", &[("id", &id)])?;
+            id
+        }
+        None => c
+            .execute_named(
+                "INSERT INTO MOB_TBS_NOTA (PETANI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,TBS_KG,POTONGAN_KG,
+                   NETTO_KG,HARGA,TOTAL,DIBUAT_USER)
+                 VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
+                &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
+                  ("nk", &kendaraan), ("sp", &p.sampel), ("tb", &p.tbs_kg), ("po", &h.potongan_kg), ("ne", &h.netto_kg),
+                  ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
+            )?
+            .returned_values::<_, i64>("id")?
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::Internal("Oracle tidak mengembalikan ID nota".into()))?,
+    };
+    for b in &h.baris {
+        c.execute_named(
+            "INSERT INTO MOB_TBS_GRADING (NOTA_ID,KATEGORI,NAMA,JANJANG,PERSEN,DENDA_KG) VALUES (:n,:k,:nm,:j,:p,:d)",
+            &[("n", &id), ("k", &b.kategori), ("nm", &b.nama), ("j", &b.janjang),
+              ("p", &(b.persen10 as f64 / 10.0)), ("d", &b.denda_kg)],
+        )?;
+    }
+    Ok(id)
+}
+
+pub fn buat_nota(c: &Connection, u: &Operator, key: &str, p: &NotaReq) -> AppResult<String> {
+    tulis(c, u, key, "TBS_NOTA", p, || Ok(tulis_nota(c, u, None, p)?.to_string()))
+}
+
+pub fn ubah_nota(c: &Connection, u: &Operator, id: i64, p: &NotaReq) -> AppResult<Value> {
+    transaksi(c, || Ok(json!({ "id": tulis_nota(c, u, Some(id), p)? })))
+}
+
+pub fn hapus_nota(c: &Connection, id: i64) -> AppResult<Value> {
+    transaksi(c, || {
+        kunci_belum_bayar(c, id)?;
+        c.execute_named("DELETE FROM MOB_TBS_NOTA WHERE ID=:id", &[("id", &id)])?;
+        Ok(json!({ "ok": true }))
+    })
+}
+
+// ---------- Pembayaran (kas keluar) ----------
+
+#[derive(Deserialize)]
+pub struct BayarReq {
+    pub tanggal: NaiveDate,
+    /// Akun KAS khusus pembelian TBS (bukan harus default).
+    pub akun_id: i64,
+}
+
+/// Tandai lunas dari akun KAS pilihan lalu tarik sumber TBS tanggal itu ke buku kas dalam transaksi yang sama.
+pub fn bayar(c: &Connection, u: &Operator, id: i64, p: &BayarReq) -> AppResult<Value> {
+    if p.tanggal > faktur::sekarang(c)?.0 {
+        return Err(AppError::validation("Tanggal bayar tidak boleh melewati hari ini"));
+    }
+    faktur::cek_periode(c, p.tanggal)?;
+    transaksi(c, || {
+        let mulai = opt(c.query_row_named(
+            "SELECT TGL_SALDO_AWAL FROM MOB_KAS_AKUN WHERE ID=:id AND JENIS='KAS' AND AKTIF='Y' FOR UPDATE",
+            &[("id", &p.akun_id)],
+        ))?
+        .ok_or_else(|| AppError::validation("Pilih akun KAS aktif untuk pembayaran TBS"))?
+        .get::<_, NaiveDateTime>(0)?
+        .date();
+        if p.tanggal < mulai {
+            return Err(AppError::validation("Tanggal bayar sebelum tanggal saldo awal akun"));
+        }
+        kunci_belum_bayar(c, id)?;
+        let n = c
+            .execute_named(
+                "UPDATE MOB_TBS_NOTA SET TGL_BAYAR=:t,BAYAR_USER=:u,AKUN_ID=:a WHERE ID=:id AND TANGGAL<=:t",
+                &[("t", &p.tanggal), ("u", &u.nama), ("a", &p.akun_id), ("id", &id)],
+            )?
+            .row_count()?;
+        if n == 0 {
+            return Err(AppError::validation("Tanggal bayar tidak boleh sebelum tanggal nota"));
+        }
+        kas::tarik_isi(c, u, &kas::TarikReq { dari: p.tanggal, sampai: p.tanggal }, Some("TBS"))?;
+        Ok(json!({ "ok": true }))
+    })
+}
+
+/// Hapus status lunas; tarik ulang tanggal bayar lama menghasilkan mutasi koreksi (kas masuk).
+pub fn batal_bayar(c: &Connection, u: &Operator, id: i64) -> AppResult<Value> {
+    transaksi(c, || {
+        let r = opt(c.query_row_named("SELECT TGL_BAYAR FROM MOB_TBS_NOTA WHERE ID=:id FOR UPDATE", &[("id", &id)]))?
+            .ok_or_else(|| AppError::NotFound("Nota TBS tidak ditemukan".into()))?;
+        let Some(tgl) = r.get::<_, Option<NaiveDateTime>>(0)?.map(|d| d.date()) else {
+            return Err(AppError::Conflict("Nota belum dibayar".into()));
+        };
+        faktur::cek_periode(c, tgl)?;
+        c.execute_named("UPDATE MOB_TBS_NOTA SET TGL_BAYAR=NULL,BAYAR_USER=NULL,AKUN_ID=NULL WHERE ID=:id", &[("id", &id)])?;
+        kas::tarik_isi(c, u, &kas::TarikReq { dari: tgl, sampai: tgl }, Some("TBS"))?;
+        Ok(json!({ "ok": true }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed() -> Vec<Aturan> {
+        [(1, "UN RIPE", 0.5, 0.0), (2, "UNDER RIPE", 0.2, 0.0), (3, "RIPE", 0.0, 0.0), (4, "OVER RIPE", 0.25, 5.0),
+         (5, "EMPTY BUNCH", 0.5, 0.0), (6, "ROTTEN", 0.0, 0.0), (7, "ABNORMAL", 0.0, 0.0), (8, "LONG STALK", 0.0, 0.0)]
+            .into_iter()
+            .map(|(k, n, f, t)| Aturan { kategori: k, nama: n.into(), faktor: f, toleransi: t })
+            .collect()
+    }
+
+    #[test]
+    fn nota_contoh_pom_ksk() {
+        let h = hitung(&seed(), 125, 2140, 3150, &[(2, 6), (4, 8), (7, 8)]).unwrap();
+        let p: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.persen10, b.denda_kg)).collect();
+        assert_eq!(p[1], (6, 48, 20));
+        assert_eq!(p[2], (103, 824, 0));
+        assert_eq!(p[3], (8, 64, 10));
+        assert_eq!(p[6], (8, 64, 0));
+        assert_eq!((h.potongan_kg, h.netto_kg, h.total), (30, 2110, 6_646_500));
+    }
+
+    #[test]
+    fn janjang_melebihi_sampel_ditolak() {
+        assert!(hitung(&seed(), 10, 1000, 1000, &[(1, 6), (2, 5)]).is_err());
+    }
+}
