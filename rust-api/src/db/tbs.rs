@@ -519,6 +519,28 @@ mod tests {
         assert!(h.baris[1].lebih_toleransi && !h.baris[4].lebih_toleransi);
     }
 
+    /// Aturan seed lama di DB setelah migrasi: ambang = toleransi lama, faktor % = faktor × 100, pembulatan 10.
+    fn seed_lama() -> Vec<Aturan> {
+        [(1, "UN RIPE", 0.0, 50.0), (2, "UNDER RIPE", 0.0, 20.0), (3, "RIPE", 0.0, 0.0), (4, "OVER RIPE", 5.0, 25.0),
+         (5, "EMPTY BUNCH", 0.0, 50.0), (6, "ROTTEN", 0.0, 0.0), (7, "ABNORMAL", 0.0, 0.0), (8, "LONG STALK", 0.0, 0.0)]
+            .into_iter()
+            .map(|(k, n, a, f)| Aturan { kategori: k, nama: n.into(), ambang: a, faktor: f, pembulatan: 10, toleransi: a })
+            .collect()
+    }
+
+    #[test]
+    fn nota_pom_ksk_04_12_2026() {
+        let jj = [(2, 6), (4, 8), (7, 8)];
+        let h = hitung(&seed_lama(), 125, 125, 2140, 3150, &jj).unwrap();
+        let d: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.persen10, b.denda_kg)).collect();
+        assert_eq!(d[1..4], [(6, 48, 20), (103, 824, 0), (8, 64, 10)]);
+        assert_eq!(d[6], (8, 64, 0));
+        assert_eq!((h.potongan_kg, h.netto_kg, h.total), (30, 2110, 6_646_500));
+        // Default KSK spesifikasi: abnormal (6,4 − 5)% × 50% × 2140 = 14,98 -> 10 kg, jadi beda 10 kg dari nota.
+        let k = hitung(&ksk(), 125, 125, 2140, 3150, &jj).unwrap();
+        assert_eq!((k.baris[6].denda_kg, k.potongan_kg, k.netto_kg), (10, 40, 2100));
+    }
+
     #[test]
     fn ripe_dari_janjang_tiket_dan_catatan_sampel() {
         let h = hitung(&ksk(), 125, 100, 1000, 1, &[(1, 10), (8, 50)]).unwrap();
