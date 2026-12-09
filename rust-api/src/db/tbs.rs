@@ -19,6 +19,8 @@ pub fn migrate(c: &Connection) -> AppResult<usize> {
             Err(e) => return Err(e.into()),
         }
     }
+    // tbs.sql: seed (FAKTOR pecahan, TOLERANSI=ambang) disalin sekali ke AMBANG/FAKTOR_PCT/PEMBULATAN;
+    // sesudahnya FAKTOR tidak dipakai dan TOLERANSI hanya label laporan.
     // DB lama: CHECK SUMBER MOB_KAS_MUTASI dibuat tanpa 'TBS'. SEARCH_CONDITION bertipe LONG, disaring di Rust.
     let mut lama = Vec::new();
     for r in c.query(
@@ -60,11 +62,21 @@ fn teks_opsional(v: Option<&str>, panjang: usize, label: &str) -> AppResult<Opti
 
 // ---------- Hitung grading (murni) ----------
 
+/// Sifat tambahan: tidak masuk total sampel dan tidak dibatasi.
+pub const LONG_STALK: i64 = 8;
+
+/// Persen dan faktor dalam per-seratus (2 desimal, sesuai kolom NUMBER(x,2)); hitungan memakai bilangan bulat eksak.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Aturan {
     pub kategori: i64,
     pub nama: String,
+    /// thresholdPct 0–100.
+    pub ambang: f64,
+    /// netFactorPct 0–1000.
     pub faktor: f64,
+    /// roundingKg 1–100000.
+    pub pembulatan: i64,
+    /// tolerancePct 0–100, hanya label laporan.
     pub toleransi: f64,
 }
 
@@ -73,49 +85,92 @@ pub struct Baris {
     pub kategori: i64,
     pub nama: String,
     pub janjang: i64,
-    /// Persen dalam per-sepuluh (48 = 4,8%) agar tidak ada float di hasil.
+    /// Persen dalam per-sepuluh (48 = 4,8%), hanya tampilan/simpan; denda memakai nilai eksak.
     pub persen10: i64,
     pub denda_kg: i64,
+    pub allowed: i64,
+    pub excess: i64,
+    pub lebih_toleransi: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Hasil {
     pub baris: Vec<Baris>,
+    pub sampel_aktual: i64,
+    pub catatan: Option<String>,
     pub potongan_kg: i64,
+    /// Potongan × 100 / netto, 4 desimal.
+    pub potongan_persen: f64,
     pub netto_kg: i64,
     pub total: i64,
 }
 
-/// persen = janjang/sampel (1 desimal); denda = bulat ke 10 kg dari max(0, persen − toleransi) × faktor × TBS.
+fn seratus(v: f64) -> i128 {
+    (v * 100.0).round() as i128
+}
+
+/// Bagi bulat, 0,5 menjauhi nol (pembilang/penyebut ≥ 0).
+fn bagi_bulat(a: i128, b: i128) -> i128 {
+    (2 * a + b) / (2 * b)
+}
+
+/// Rumus Excel KSK: pct = janjang × 100 / target; denda = bulat(max(0, pct − ambang) × faktor% × netto / pembulatan) × pembulatan.
 /// Harus sama dengan `web/src/lib/tbs.ts`.
-pub fn hitung(aturan: &[Aturan], sampel: i64, tbs_kg: i64, harga: i64, janjang: &[(i64, i64)]) -> AppResult<Hasil> {
-    if !(1..=100_000).contains(&sampel) || !(1..=1_000_000_000).contains(&tbs_kg) || !(1..=100_000_000).contains(&harga) {
-        return Err(AppError::validation("Sampel, total TBS dan harga harus lebih dari nol"));
+pub fn hitung(aturan: &[Aturan], target: i64, janjang_tiket: i64, tbs_kg: i64, harga: i64, janjang: &[(i64, i64)]) -> AppResult<Hasil> {
+    if janjang.iter().any(|(_, j)| !(0..=99_999).contains(j)) {
+        return Err(AppError::validation("Jumlah janjang tidak valid"));
+    }
+    if !(0..=9_999_999).contains(&janjang_tiket) || !(1..=100_000_000).contains(&harga) {
+        return Err(AppError::validation("Janjang tiket dan harga tidak valid"));
     }
     let jj = |k: i64| janjang.iter().find(|(kk, _)| *kk == k).map_or(0, |(_, j)| *j);
-    if janjang.iter().any(|(_, j)| *j < 0) {
-        return Err(AppError::validation("Jumlah janjang tidak boleh negatif"));
+    let lain: i64 = aturan.iter().filter(|a| a.kategori != RIPE && a.kategori != LONG_STALK).map(|a| jj(a.kategori)).sum();
+    let ripe = (target.min(janjang_tiket) - lain).max(0);
+    let sampel = lain + ripe;
+    if sampel <= 0 {
+        return Err(AppError::validation("Total sampel harus lebih dari nol"));
     }
-    let lain: i64 = aturan.iter().filter(|a| a.kategori != RIPE).map(|a| jj(a.kategori)).sum();
-    if lain > sampel {
-        return Err(AppError::validation("Jumlah janjang melebihi sampel"));
+    if !(1..=100_000).contains(&target) {
+        return Err(AppError::validation("Target sampel tidak valid"));
     }
+    if sampel > janjang_tiket {
+        return Err(AppError::validation(format!(
+            "Jumlah janjang grading ({sampel}) melebihi jumlah pada tiket timbang ({janjang_tiket})"
+        )));
+    }
+    if !(1..=1_000_000_000).contains(&tbs_kg) {
+        return Err(AppError::validation("Netto tiket tidak valid"));
+    }
+    let (t, netto) = (target as i128, tbs_kg as i128);
     let mut baris = Vec::new();
     for a in aturan {
-        let j = if a.kategori == RIPE { sampel - lain } else { jj(a.kategori) };
-        let persen10 = (j * 1000 + sampel / 2) / sampel;
-        let lebih = (persen10 as f64 / 10.0 - a.toleransi).max(0.0);
-        let denda_kg = if a.kategori == RIPE || j == 0 { 0 } else {
-            ((lebih * a.faktor * tbs_kg as f64 / 100.0 / 10.0).round() as i64) * 10
-        };
-        baris.push(Baris { kategori: a.kategori, nama: a.nama.clone(), janjang: j, persen10, denda_kg });
+        let j = if a.kategori == RIPE { ripe } else { jj(a.kategori) };
+        let pembulatan = a.pembulatan.clamp(1, 100_000) as i128;
+        // dendaRaw = (j×10000 − ambang₁₀₀×t) × faktor₁₀₀ × netto / (t × 10⁸)
+        let pembilang = (j as i128 * 10_000 - seratus(a.ambang) * t).max(0) * seratus(a.faktor) * netto;
+        let denda_kg = (bagi_bulat(pembilang, t * 100_000_000 * pembulatan) * pembulatan) as i64;
+        let tol = seratus(a.toleransi);
+        let allowed = (t * tol / 10_000) as i64;
+        baris.push(Baris {
+            kategori: a.kategori, nama: a.nama.clone(), janjang: j,
+            persen10: bagi_bulat(j as i128 * 1000, t) as i64, denda_kg,
+            allowed, excess: (j - allowed).max(0), lebih_toleransi: j as i128 * 10_000 > tol * t,
+        });
     }
     let potongan_kg: i64 = baris.iter().map(|b| b.denda_kg).sum();
     if potongan_kg > tbs_kg {
-        return Err(AppError::validation("Potongan melebihi total TBS; periksa aturan grading"));
+        return Err(AppError::validation("Total denda melebihi netto timbang"));
     }
     let netto_kg = tbs_kg - potongan_kg;
-    Ok(Hasil { baris, potongan_kg, netto_kg, total: netto_kg * harga })
+    Ok(Hasil {
+        baris,
+        sampel_aktual: sampel,
+        catatan: (sampel != target).then(|| format!("Jumlah sampel aktual {sampel} janjang; target {target} janjang.")),
+        potongan_kg,
+        potongan_persen: bagi_bulat(potongan_kg as i128 * 1_000_000, netto) as f64 / 10_000.0,
+        netto_kg,
+        total: netto_kg * harga,
+    })
 }
 
 // ---------- Petani ----------
@@ -175,9 +230,11 @@ pub fn simpan_petani(c: &Connection, id: Option<i64>, p: &PetaniReq) -> AppResul
 
 pub fn aturan(c: &Connection) -> AppResult<Vec<Aturan>> {
     let mut out = Vec::new();
-    for r in c.query("SELECT KATEGORI,NAMA,FAKTOR,TOLERANSI FROM MOB_TBS_ATURAN ORDER BY KATEGORI", &[])? {
+    for r in c.query("SELECT KATEGORI,NAMA,AMBANG,FAKTOR_PCT,PEMBULATAN,TOLERANSI FROM MOB_TBS_ATURAN ORDER BY KATEGORI", &[])? {
         let r = r?;
-        out.push(Aturan { kategori: r.get(0)?, nama: r.get(1)?, faktor: r.get(2)?, toleransi: r.get(3)? });
+        out.push(Aturan {
+            kategori: r.get(0)?, nama: r.get(1)?, ambang: r.get(2)?, faktor: r.get(3)?, pembulatan: r.get(4)?, toleransi: r.get(5)?,
+        });
     }
     Ok(out)
 }
@@ -185,13 +242,15 @@ pub fn aturan(c: &Connection) -> AppResult<Vec<Aturan>> {
 pub fn simpan_aturan(c: &Connection, daftar: &[Aturan]) -> AppResult<Value> {
     transaksi(c, || {
         for a in daftar {
-            if !(0.0..=10.0).contains(&a.faktor) || !(0.0..=100.0).contains(&a.toleransi) {
-                return Err(AppError::validation(format!("Faktor/toleransi {} tidak valid", a.nama)));
+            if !(0.0..=100.0).contains(&a.ambang) || !(0.0..=1000.0).contains(&a.faktor)
+                || !(1..=100_000).contains(&a.pembulatan) || !(0.0..=100.0).contains(&a.toleransi)
+            {
+                return Err(AppError::validation(format!("Ambang/faktor/pembulatan/toleransi {} tidak valid", a.nama)));
             }
             let n = c
                 .execute_named(
-                    "UPDATE MOB_TBS_ATURAN SET FAKTOR=:f,TOLERANSI=:t WHERE KATEGORI=:k",
-                    &[("f", &a.faktor), ("t", &a.toleransi), ("k", &a.kategori)],
+                    "UPDATE MOB_TBS_ATURAN SET AMBANG=:a,FAKTOR_PCT=:f,PEMBULATAN=:b,TOLERANSI=:t WHERE KATEGORI=:k",
+                    &[("a", &a.ambang), ("f", &a.faktor), ("b", &a.pembulatan), ("t", &a.toleransi), ("k", &a.kategori)],
                 )?
                 .row_count()?;
             if n == 0 {
@@ -220,6 +279,8 @@ pub struct NotaReq {
     pub driver: Option<String>,
     pub no_kendaraan: Option<String>,
     pub sampel: i64,
+    /// Jumlah janjang pada tiket timbang.
+    pub janjang_tiket: i64,
     pub tbs_kg: i64,
     pub harga: i64,
     pub janjang: Vec<Janjang>,
@@ -235,7 +296,7 @@ pub struct FilterNota {
 }
 
 const KOLOM: &str = "n.ID,n.PETANI_ID,p.KODE,p.NAMA,n.KEBUN,n.DISIVI,n.TANGGAL,n.JAM,n.DRIVER,n.NO_KENDARAAN,n.SAMPEL,
-    n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER";
+    n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER,n.JANJANG_TIKET";
 
 fn nota_json(r: &oracle::Row) -> AppResult<Value> {
     let id: i64 = r.get(0)?;
@@ -249,6 +310,7 @@ fn nota_json(r: &oracle::Row) -> AppResult<Value> {
         "netto_kg": r.get::<_, i64>(13)?, "harga": r.get::<_, i64>(14)?, "total": r.get::<_, i64>(15)?,
         "tgl_bayar": r.get::<_, Option<NaiveDateTime>>(16)?.map(|d| d.date()),
         "bayar_user": r.get::<_, Option<String>>(17)?, "dibuat_user": r.get::<_, Option<String>>(18)?,
+        "janjang_tiket": r.get::<_, Option<i64>>(19)?,
     }))
 }
 
@@ -317,28 +379,28 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
         return Err(AppError::validation("Petani tidak ditemukan atau tidak aktif"));
     }
     let jj: Vec<(i64, i64)> = p.janjang.iter().map(|j| (j.kategori, j.janjang)).collect();
-    let h = hitung(&aturan(c)?, p.sampel, p.tbs_kg, p.harga, &jj)?;
+    let h = hitung(&aturan(c)?, p.sampel, p.janjang_tiket, p.tbs_kg, p.harga, &jj)?;
     let id = match id {
         Some(id) => {
             kunci_belum_bayar(c, id)?;
             c.execute_named(
                 "UPDATE MOB_TBS_NOTA SET PETANI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
-                   SAMPEL=:sp,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
+                   SAMPEL=:sp,JANJANG_TIKET=:jt,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
                 &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &p.sampel), ("tb", &p.tbs_kg), ("po", &h.potongan_kg), ("ne", &h.netto_kg),
-                  ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
+                  ("nk", &kendaraan), ("sp", &p.sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
             )?;
             c.execute_named("DELETE FROM MOB_TBS_GRADING WHERE NOTA_ID=:id", &[("id", &id)])?;
             id
         }
         None => c
             .execute_named(
-                "INSERT INTO MOB_TBS_NOTA (PETANI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,TBS_KG,POTONGAN_KG,
+                "INSERT INTO MOB_TBS_NOTA (PETANI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,JANJANG_TIKET,TBS_KG,POTONGAN_KG,
                    NETTO_KG,HARGA,TOTAL,DIBUAT_USER)
-                 VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
+                 VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:jt,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
                 &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &p.sampel), ("tb", &p.tbs_kg), ("po", &h.potongan_kg), ("ne", &h.netto_kg),
-                  ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
+                  ("nk", &kendaraan), ("sp", &p.sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
             )?
             .returned_values::<_, i64>("id")?
             .into_iter()
@@ -436,27 +498,51 @@ pub fn batal_bayar(c: &Connection, u: &Operator, id: i64) -> AppResult<Value> {
 mod tests {
     use super::*;
 
-    fn seed() -> Vec<Aturan> {
-        [(1, "UN RIPE", 0.5, 0.0), (2, "UNDER RIPE", 0.2, 0.0), (3, "RIPE", 0.0, 0.0), (4, "OVER RIPE", 0.25, 5.0),
-         (5, "EMPTY BUNCH", 0.5, 0.0), (6, "ROTTEN", 0.0, 0.0), (7, "ABNORMAL", 0.0, 0.0), (8, "LONG STALK", 0.0, 0.0)]
+    /// Parameter default Excel KSK: (kategori, nama, ambang, faktor %, pembulatan, toleransi).
+    fn ksk() -> Vec<Aturan> {
+        [(1, "UN RIPE", 0.0, 50.0), (2, "UNDER RIPE", 3.0, 50.0), (3, "RIPE", 0.0, 0.0), (4, "OVER RIPE", 5.0, 25.0),
+         (5, "EMPTY BUNCH", 0.0, 100.0), (6, "ROTTEN", 0.0, 50.0), (7, "ABNORMAL", 5.0, 50.0), (8, "LONG STALK", 0.0, 1.0)]
             .into_iter()
-            .map(|(k, n, f, t)| Aturan { kategori: k, nama: n.into(), faktor: f, toleransi: t })
+            .map(|(k, n, a, f)| Aturan { kategori: k, nama: n.into(), ambang: a, faktor: f, pembulatan: 10, toleransi: a })
             .collect()
     }
 
     #[test]
-    fn nota_contoh_pom_ksk() {
-        let h = hitung(&seed(), 125, 2140, 3150, &[(2, 6), (4, 8), (7, 8)]).unwrap();
-        let p: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.persen10, b.denda_kg)).collect();
-        assert_eq!(p[1], (6, 48, 20));
-        assert_eq!(p[2], (103, 824, 0));
-        assert_eq!(p[3], (8, 64, 10));
-        assert_eq!(p[6], (8, 64, 0));
-        assert_eq!((h.potongan_kg, h.netto_kg, h.total), (30, 2110, 6_646_500));
+    fn contoh_acuan_spesifikasi() {
+        let jj = [(1, 2), (2, 4), (4, 12), (5, 0), (6, 3), (7, 9), (8, 5)];
+        let h = hitung(&ksk(), 125, 300, 3880, 1, &jj).unwrap();
+        let d: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.denda_kg)).collect();
+        assert_eq!(d, [(2, 30), (4, 0), (95, 0), (12, 40), (0, 0), (3, 50), (9, 40), (5, 0)]);
+        assert_eq!((h.sampel_aktual, h.catatan, h.potongan_kg, h.potongan_persen, h.netto_kg), (125, None, 160, 4.1237, 3720));
+        // Label toleransi: abnormal 9 > floor(125×5%) = 6 -> lebih 3; underripe 4 > 3,75 janjang (3%).
+        assert_eq!((h.baris[6].allowed, h.baris[6].excess, h.baris[6].lebih_toleransi), (6, 3, true));
+        assert!(h.baris[1].lebih_toleransi && !h.baris[4].lebih_toleransi);
     }
 
     #[test]
-    fn janjang_melebihi_sampel_ditolak() {
-        assert!(hitung(&seed(), 10, 1000, 1000, &[(1, 6), (2, 5)]).is_err());
+    fn ripe_dari_janjang_tiket_dan_catatan_sampel() {
+        let h = hitung(&ksk(), 125, 100, 1000, 1, &[(1, 10), (8, 50)]).unwrap();
+        assert_eq!((h.baris[2].janjang, h.sampel_aktual), (90, 100));
+        assert_eq!(h.catatan.as_deref(), Some("Jumlah sampel aktual 100 janjang; target 125 janjang."));
+        // Long stalk tidak ikut total sampel: 4% × 1% × 1000 = 0,4 -> 0.
+        assert_eq!(h.baris[7].denda_kg, 0);
+    }
+
+    #[test]
+    fn validasi_spesifikasi() {
+        let pesan = |r: AppResult<Hasil>| r.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(pesan(hitung(&ksk(), 125, 0, 1000, 1, &[])).contains("Total sampel harus lebih dari nol"));
+        assert!(pesan(hitung(&ksk(), 0, 10, 1000, 1, &[(1, 1)])).contains("Target sampel tidak valid"));
+        assert!(pesan(hitung(&ksk(), 10, 5, 1000, 1, &[(1, 6)])).contains("Jumlah janjang grading (6) melebihi jumlah pada tiket timbang (5)"));
+        assert!(pesan(hitung(&ksk(), 10, 10, 0, 1, &[])).contains("Netto tiket tidak valid"));
+        let semua_kosong: Vec<_> = ksk().into_iter().map(|a| Aturan { faktor: 1000.0, ..a }).collect();
+        assert!(pesan(hitung(&semua_kosong, 10, 10, 1000, 1, &[(5, 10)])).contains("Total denda melebihi netto timbang"));
+    }
+
+    #[test]
+    fn setengah_dibulatkan_menjauhi_nol() {
+        // 1 dari 100 × 50% × 1000 = 5 kg tepat -> pembulatan 10 menjadi 10.
+        let h = hitung(&ksk(), 100, 100, 1000, 1, &[(1, 1)]).unwrap();
+        assert_eq!(h.baris[0].denda_kg, 10);
     }
 }

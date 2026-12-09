@@ -43,7 +43,8 @@
   let aturan: Aturan[] = [];
   // Salinan untuk tab Aturan: pratinjau nota tetap memakai aturan tersimpan (yang dipakai server).
   let aturanEdit: Aturan[] = [];
-  $: aturanBerubah = aturanEdit.some((a, i) => a.faktor !== aturan[i]?.faktor || a.toleransi !== aturan[i]?.toleransi);
+  const kunciAturan = ['ambang', 'faktor', 'pembulatan', 'toleransi'] as const;
+  $: aturanBerubah = aturanEdit.some((a, i) => kunciAturan.some(k => a[k] !== aturan[i]?.[k]));
   $: petaniAktif = petani.filter(p => p.aktif);
 
   async function jalan(f: () => Promise<void>) {
@@ -65,12 +66,12 @@
   let dari = awalBulan(), sampai = hariIni(), filterPetani: number | '' = '', filterStatus = '';
   let daftar: Nota[] = [];
   type Form = { id?: number; petani_id: number | ''; kebun: string; disivi: string; tanggal: string; jam: string; driver: string;
-    no_kendaraan: string; sampel: number; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
+    no_kendaraan: string; sampel: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
   let form: Form | null = null;
   let kunci = crypto.randomUUID();
   let lihat: Nota | null = null;
 
-  $: pratinjau = form ? hitungGrading(aturan, form.sampel, form.tbs_kg ?? 0, form.harga ?? 0, form.janjang) : null;
+  $: pratinjau = form ? hitungGrading(aturan, form.sampel, form.janjang_tiket ?? 0, form.tbs_kg ?? 0, form.harga ?? 0, form.janjang) : null;
 
   async function muatNota() {
     daftar = (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai, petani: filterPetani, status: filterStatus }), opsi())).nota;
@@ -78,7 +79,7 @@
 
   function baru() {
     form = { petani_id: '', kebun: KEBUN, disivi: '', tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '', sampel: 125,
-      tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
+      janjang_tiket: undefined, tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
     kunci = crypto.randomUUID();
   }
 
@@ -87,7 +88,7 @@
       const d = await api<Nota>(`/admin/tbs/nota/${n.id}`, opsi());
       form = { id: d.id, petani_id: d.petani_id, kebun: d.kebun, disivi: d.disivi ?? '', tanggal: d.tanggal, jam: d.jam ?? '',
         driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', sampel: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
-        janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
+        janjang_tiket: d.janjang_tiket ?? undefined, janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
     });
   }
 
@@ -102,7 +103,7 @@
     if (!f.petani_id) { galat = 'Pilih petani.'; return; }
     if (pratinjau?.galat) { galat = pratinjau.galat; return; }
     const body = { petani_id: f.petani_id, kebun: f.kebun, disivi: f.disivi || null, tanggal: f.tanggal, jam: f.jam || null,
-      driver: f.driver || null, no_kendaraan: f.no_kendaraan || null, sampel: f.sampel, tbs_kg: f.tbs_kg, harga: f.harga,
+      driver: f.driver || null, no_kendaraan: f.no_kendaraan || null, sampel: f.sampel, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
       janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: Math.floor(f.janjang[a.kategori] || 0) })) };
     void jalan(async () => {
       let id = f.id;
@@ -184,9 +185,10 @@
   }
 
   function simpanAturan() {
-    const salah = aturanEdit.find(a => a.kategori !== RIPE && (typeof a.faktor !== 'number' || typeof a.toleransi !== 'number'
-      || !(a.faktor >= 0 && a.faktor <= 10) || !(a.toleransi >= 0 && a.toleransi <= 100)));
-    if (salah) { galat = `Isi faktor (0–10) dan toleransi (0–100) untuk ${salah.nama}.`; return; }
+    const di = (v: unknown, min: number, max: number) => typeof v === 'number' && v >= min && v <= max;
+    const salah = aturanEdit.find(a => !(di(a.ambang, 0, 100) && di(a.faktor, 0, 1000) && di(a.toleransi, 0, 100)
+      && Number.isInteger(a.pembulatan) && di(a.pembulatan, 1, 100000)));
+    if (salah) { galat = `Isi ambang (0–100), faktor (0–1000), pembulatan (1–100000 kg) dan toleransi (0–100) untuk ${salah.nama}.`; return; }
     void jalan(async () => { await api('/admin/tbs/aturan', opsi({ method: 'PUT', body: aturanEdit })); pesan = 'Aturan grading disimpan.'; await muatMaster(); });
   }
 
@@ -222,27 +224,31 @@
         <label>Jam timbang <input type="time" bind:value={form.jam} /></label>
         <label>Nama driver <input maxlength="60" bind:value={form.driver} /></label>
         <label>No. kendaraan <input maxlength="20" bind:value={form.no_kendaraan} /></label>
-        <label>Sampel (janjang) <input type="number" min="1" step="1" required bind:value={form.sampel} /></label>
+        <label>Target sampel (janjang) <input type="number" min="1" step="1" required bind:value={form.sampel} /></label>
+        <label>Janjang tiket timbang <input type="number" min="1" step="1" required bind:value={form.janjang_tiket} /></label>
         <label>Total TBS (kg) <input type="number" min="1" step="1" required bind:value={form.tbs_kg} /></label>
         <label>Harga TBS (Rp/kg) <input type="number" min="1" step="1" required bind:value={form.harga} /></label>
 
         <div class="tbs-wide">
           <table class="beli-tabel">
-            <caption>Sampel grading — isi jumlah janjang; RIPE = sisa sampel, denda dihitung otomatis.</caption>
-            <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Denda (kg)</th></tr></thead>
+            <caption>Sampel grading — isi jumlah janjang; RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
+            <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Toleransi (jjg)</th><th class="beli-angka">Lebih</th><th class="beli-angka">Denda (kg)</th></tr></thead>
             <tbody>
               {#each aturan as a, i (a.kategori)}
                 {@const b = pratinjau?.baris[i]}
                 <tr><td>{i + 1}</td><th scope="row">{a.nama}</th>
                   <td class="beli-angka">{#if a.kategori === RIPE}{b?.janjang ?? ''}{:else}
                     <input class="tbs-jj" type="number" min="0" step="1" aria-label={'Janjang ' + a.nama} bind:value={form.janjang[a.kategori]} />{/if}</td>
-                  <td class="beli-angka">{b ? angka(b.persen, 1) : ''}</td><td class="beli-angka">{b?.denda_kg ? angka(b.denda_kg) : '-'}</td></tr>
+                  <td class="beli-angka">{b ? angka(b.persen, 1) : ''}</td><td class="beli-angka">{b?.allowed ?? ''}</td>
+                  <td class="beli-angka">{#if b?.lebih_toleransi}<span class="beli-status gagal">+{b.excess}</span>{/if}</td>
+                  <td class="beli-angka">{b?.denda_kg ? angka(b.denda_kg) : '-'}</td></tr>
               {/each}
             </tbody>
           </table>
           {#if pratinjau?.galat}<p class="error" role="alert">{pratinjau.galat}</p>
           {:else if pratinjau}
-            <p class="tbs-ringkas">Potongan <b>{angka(pratinjau.potongan_kg)} kg</b> · Netto <b>{angka(pratinjau.netto_kg)} kg</b> · Total <b>{rpBeli(pratinjau.total)}</b></p>
+            {#if pratinjau.catatan}<p class="tbs-muted" role="status">{pratinjau.catatan}</p>{/if}
+            <p class="tbs-ringkas">Potongan <b>{angka(pratinjau.potongan_kg)} kg ({angka(pratinjau.potongan_persen, 4)}%)</b> · Netto <b>{angka(pratinjau.netto_kg)} kg</b> · Total <b>{rpBeli(pratinjau.total)}</b></p>
           {/if}
         </div>
         <div class="tbs-wide tbs-aksi">
@@ -343,14 +349,16 @@
   <!-- ===== Aturan ===== -->
   <div class="panel beli-panel" id="tbs-panel-aturan" role="tabpanel" aria-labelledby="tbs-tab-aturan" hidden={tab !== 'aturan'}>
     <h2>Aturan denda grading</h2>
-    <p class="tbs-muted">Denda (kg) = max(0, grading % − toleransi %) × faktor × total TBS ÷ 100, dibulatkan ke 10 kg. Sesuaikan dengan aturan POM; perubahan berlaku untuk nota yang disimpan berikutnya.</p>
+    <p class="tbs-muted">Grading % = janjang × 100 ÷ target sampel. Denda (kg) = max(0, grading % − ambang %) × faktor % × netto, dibulatkan ke kelipatan pembulatan terdekat. Toleransi hanya penanda laporan, tidak memengaruhi denda. Sesuaikan dengan aturan POM; perubahan berlaku untuk nota yang disimpan berikutnya.</p>
     <form on:submit|preventDefault={simpanAturan}>
       <table class="beli-tabel tbs-aturan">
-        <thead><tr><th>Kategori</th><th class="beli-angka">Faktor</th><th class="beli-angka">Toleransi (%)</th></tr></thead>
+        <thead><tr><th>Kategori</th><th class="beli-angka">Ambang (%)</th><th class="beli-angka">Faktor netto (%)</th><th class="beli-angka">Pembulatan (kg)</th><th class="beli-angka">Toleransi (%)</th></tr></thead>
         <tbody>{#each aturanEdit as a (a.kategori)}
           <tr><th scope="row">{a.nama}</th>
-            <td class="beli-angka">{#if a.kategori === RIPE}—{:else}<input type="number" min="0" max="10" step="0.01" aria-label={'Faktor ' + a.nama} bind:value={a.faktor} />{/if}</td>
-            <td class="beli-angka">{#if a.kategori === RIPE}—{:else}<input type="number" min="0" max="100" step="0.1" aria-label={'Toleransi ' + a.nama} bind:value={a.toleransi} />{/if}</td></tr>
+            <td class="beli-angka"><input type="number" min="0" max="100" step="0.01" aria-label={'Ambang ' + a.nama} bind:value={a.ambang} /></td>
+            <td class="beli-angka"><input type="number" min="0" max="1000" step="0.01" aria-label={'Faktor netto ' + a.nama} bind:value={a.faktor} /></td>
+            <td class="beli-angka"><input type="number" min="1" max="100000" step="1" aria-label={'Pembulatan ' + a.nama} bind:value={a.pembulatan} /></td>
+            <td class="beli-angka"><input type="number" min="0" max="100" step="0.01" aria-label={'Toleransi ' + a.nama} bind:value={a.toleransi} /></td></tr>
         {/each}</tbody>
       </table>
       <div class="tbs-aksi">
