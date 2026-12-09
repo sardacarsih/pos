@@ -73,7 +73,7 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas):
         for i in range(8):
             sel = baris.nth(i).locator("td")
             janjang = sel.nth(1).inner_text().strip() or sel.nth(1).locator("input").input_value()
-            hasil.append((janjang or "0", sel.nth(2).inner_text().strip(), sel.nth(5).inner_text().strip()))
+            hasil.append((janjang or "0", sel.nth(2).inner_text().strip(), sel.nth(3).inner_text().strip()))
         ringkas = form.locator(".tbs-ringkas").inner_text().replace(" ", " ")
         print("  baris :", hasil)
         print("  ringkas:", ringkas)
