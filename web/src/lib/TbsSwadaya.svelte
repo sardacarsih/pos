@@ -232,15 +232,14 @@
         <div class="tbs-wide">
           <table class="beli-tabel">
             <caption>Sampel grading — isi jumlah janjang; RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
-            <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Toleransi (jjg)</th><th class="beli-angka">Lebih</th><th class="beli-angka">Denda (kg)</th></tr></thead>
+            <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Denda (kg)</th></tr></thead>
             <tbody>
               {#each aturan as a, i (a.kategori)}
                 {@const b = pratinjau?.baris[i]}
                 <tr><td>{i + 1}</td><th scope="row">{a.nama}</th>
                   <td class="beli-angka">{#if a.kategori === RIPE}{b?.janjang ?? ''}{:else}
                     <input class="tbs-jj" type="number" min="0" step="1" aria-label={'Janjang ' + a.nama} bind:value={form.janjang[a.kategori]} />{/if}</td>
-                  <td class="beli-angka">{b ? angka(b.persen, 1) : ''}</td><td class="beli-angka">{b?.allowed ?? ''}</td>
-                  <td class="beli-angka">{#if b?.lebih_toleransi}<span class="beli-status gagal">+{b.excess}</span>{/if}</td>
+                  <td class="beli-angka">{b ? angka(b.persen, 1) : ''}</td>
                   <td class="beli-angka">{b?.denda_kg ? angka(b.denda_kg) : '-'}</td></tr>
               {/each}
             </tbody>
