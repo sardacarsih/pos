@@ -24,9 +24,10 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
                     for k, n, a, f in aturan]
     petani = [dict(id=1, kode="KKL-01", nama="Petani A", no_hp=None, aktif=True)]
     nota = None
+    target_sampel = 125
 
     def api(route):
-        nonlocal nota, aturan_aktif
+        nonlocal nota, aturan_aktif, target_sampel
         req = route.request
         path = req.url.split("/api/v1", 1)[1].split("?")[0]
         if path == "/web/auth/login":
@@ -35,9 +36,10 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
             route.fulfill(json=user)
         elif path == "/admin/tbs/aturan":
             if req.method == "PUT":
-                aturan_aktif = req.post_data_json
+                aturan_aktif = req.post_data_json["aturan"]
+                target_sampel = req.post_data_json["target_sampel"]
                 aksi.append("aturan")
-            route.fulfill(json=dict(aturan=aturan_aktif))
+            route.fulfill(json=dict(aturan=aturan_aktif, target_sampel=target_sampel))
         elif path.startswith("/admin/tbs/petani"):
             if req.method == "POST":
                 petani.append(dict(id=2, **req.post_data_json))
@@ -103,7 +105,8 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         form.get_by_label("Jam timbang").fill("11:05")
         form.get_by_label("Nama driver").fill("DIKI")
         form.get_by_label("No. kendaraan").fill("KH 8954 SD")
-        form.get_by_label("Target sampel (janjang)").fill("125")
+        expect(form.get_by_label("Target sampel (janjang)")).to_have_count(0)
+        expect(form.locator("caption")).to_contain_text("target 125 janjang")
         form.get_by_label("Janjang tiket timbang").fill("125")
         form.get_by_label("Total TBS (kg)").fill("2140")
         form.get_by_label("Harga TBS (Rp/kg)").fill("3150")
@@ -250,13 +253,27 @@ def uji_alur_keyboard(page, aksi):
     faktor.press("ArrowUp")
     key("Escape")
     expect(faktor).to_have_value("50")
-    faktor.press("ArrowUp")
+    target = page.get_by_label("Target sampel (janjang)")
+    expect(target).to_have_value("125")
+    target.fill("0")
+    key("Control+Enter")
+    expect(target).to_be_focused()
+    assert "aturan" not in aksi
+    target.fill("100")
     key("Control+Enter")
     expect(page.get_by_text("Aturan grading disimpan.", exact=True)).to_be_visible()
-    expect(faktor).to_have_value("50.01")
+    expect(target).to_have_value("100")
 
     aturan.press("ArrowRight")
     expect(nota).to_be_focused()
+    page.get_by_role("button", name="Input nota", exact=True).press("Enter")
+    baru = page.get_by_role("form", name="Input nota")
+    expect(baru.locator("caption")).to_contain_text("target 100 janjang")
+    expect(baru.get_by_label("Target sampel (janjang)")).to_have_count(0)
+    key("Escape")
+    ubah.press("Enter")
+    expect(formulir.locator("caption")).to_contain_text("target 125 janjang")
+    key("Escape")
     page.once("dialog", lambda box: box.accept())
     page.get_by_role("button", name="Hapus nota TBS-000001").press("Enter")
     expect(page.get_by_role("tabpanel", name="Nota TBS").get_by_role("button", name="Tampilkan")).to_be_focused()

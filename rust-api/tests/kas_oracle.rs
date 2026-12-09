@@ -122,12 +122,29 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     let pt = tbs::simpan_petani(&c, None, &tbs::PetaniReq { kode: "KKL-01".into(), nama: "Petani A".into(), no_hp: None, aktif: true })
         .unwrap()["id"].as_i64().unwrap();
     let jj = |k, j| tbs::Janjang { kategori: k, janjang: j };
-    let nota = tbs::NotaReq {
+    let mut nota = tbs::NotaReq {
         petani_id: pt, kebun: "KOPERASI KUSUMA LESTARI".into(), disivi: Some("KKL-01".into()), tanggal: hari,
         jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()),
         sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(2, 6), jj(4, 8), jj(7, 8)],
     };
     let id: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
+    assert!(tbs::simpan_aturan(&c, &[], Some(0)).is_err());
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
+    tbs::simpan_aturan(&c, &[], Some(100)).unwrap();
+    tbs::migrate(&c).unwrap();
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 100);
+    assert!(matches!(
+        tbs::buat_nota(&c, &u, &key(), &nota),
+        Err(AppError::Rule { kode: "TARGET_SAMPEL_BERUBAH", .. })
+    ));
+    tbs::ubah_nota(&c, &u, id, &nota).unwrap();
+    assert_eq!(tbs::detail_nota(&c, id).unwrap()["sampel"], 125);
+    nota.sampel = 100;
+    let id_baru: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    assert_eq!(tbs::detail_nota(&c, id_baru).unwrap()["sampel"], 100);
+    tbs::hapus_nota(&c, id_baru).unwrap();
+
     // Total bergantung aturan grading di DB; yang diuji di sini alur kasnya.
     let total = tbs::detail_nota(&c, id).unwrap()["total"].as_i64().unwrap();
     let sebelum = saldo(k);

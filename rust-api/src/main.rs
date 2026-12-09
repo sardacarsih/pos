@@ -7,7 +7,7 @@ use pos_api::{
     routes::{self, AppState},
 };
 
-const USAGE: &str = "Pemakaian:\n  pos-api [serve]\n  pos-api migrate\n  pos-api migrate-pembelian\n  pos-api selftest   (query baca saja; keluar kode 1 bila ada yang GAGAL)\n  pos-api user-add --username U --nama N --role KASIR|ANGGOTA|ADMIN|PEMBELIAN [--nik NIK]\n  pos-api user-add-anggota --xlsx FILE.xlsx | --dry-run   (akun semua anggota aktif yang belum punya akun)";
+const USAGE: &str = "Pemakaian:\n  pos-api [serve]\n  pos-api migrate\n  pos-api migrate-pembelian\n  pos-api migrate-tbs-pengaturan\n  pos-api selftest   (query baca saja; keluar kode 1 bila ada yang GAGAL)\n  pos-api user-add --username U --nama N --role KASIR|ANGGOTA|ADMIN|PEMBELIAN [--nik NIK]\n  pos-api user-add-anggota --xlsx FILE.xlsx | --dry-run   (akun semua anggota aktif yang belum punya akun)";
 
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -87,6 +87,14 @@ async fn run() -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?;
             println!("Migrasi pembelian selesai ({jumlah} perubahan).");
+            Ok(())
+        }
+        "migrate-tbs-pengaturan" => {
+            let target = db::run(&pool, |c| {
+                db::tbs::migrate_pengaturan(c)?;
+                Ok(db::tbs::pengaturan_grading(c)?.target_sampel)
+            }).await.map_err(|e| e.to_string())?;
+            println!("Migrasi pengaturan TBS selesai. Target sampel: {target} janjang.");
             Ok(())
         }
         "selftest" => {

@@ -42,10 +42,12 @@
   let galat = '', pesan = '', sibuk = false;
   let petani: Petani[] = [];
   let aturan: Aturan[] = [];
+  let targetSampel: number;
+  let targetSampelEdit: number | undefined;
   // Salinan untuk tab Aturan: pratinjau nota tetap memakai aturan tersimpan (yang dipakai server).
   let aturanEdit: Aturan[] = [];
   const kunciAturan = ['ambang', 'faktor', 'pembulatan', 'toleransi'] as const;
-  $: aturanBerubah = aturanEdit.some((a, i) => kunciAturan.some(k => a[k] !== aturan[i]?.[k]));
+  $: aturanBerubah = targetSampelEdit !== targetSampel || aturanEdit.some((a, i) => kunciAturan.some(k => a[k] !== aturan[i]?.[k]));
   $: petaniAktif = petani.filter(p => p.aktif);
 
   let galatElemen: HTMLParagraphElement;
@@ -97,10 +99,20 @@
   }
   const opsi = (o: NonNullable<Parameters<typeof api>[1]> = {}) => ({ ...o, userId: user.id });
 
+  async function muatAturan(aturUlang = true) {
+    const pengaturan = await api<{ aturan: Aturan[]; target_sampel: number }>('/admin/tbs/aturan', opsi());
+    const adaDraf = aturanBerubah;
+    aturan = pengaturan.aturan;
+    targetSampel = pengaturan.target_sampel;
+    if (aturUlang || !adaDraf) {
+      aturanEdit = aturan.map(a => ({ ...a }));
+      targetSampelEdit = targetSampel;
+    }
+  }
+
   async function muatMaster() {
     petani = (await api<{ petani: Petani[] }>('/admin/tbs/petani', opsi())).petani;
-    aturan = (await api<{ aturan: Aturan[] }>('/admin/tbs/aturan', opsi())).aturan;
-    aturanEdit = aturan.map(a => ({ ...a }));
+    await muatAturan(false);
     akunKas = (await api<{ akun: AkunKas[] }>('/kas/akun', opsi())).akun.filter(a => a.jenis === 'KAS' && a.aktif);
     if (akunTbs && !akunKas.some(a => a.id === akunTbs)) akunTbs = '';
   }
@@ -109,7 +121,7 @@
   let dari = awalBulan(), sampai = hariIni(), filterPetani: number | '' = '', filterStatus = '';
   let daftar: Nota[] = [];
   type Form = { id?: number; petani_id: number | ''; kebun: string; disivi: string; tanggal: string; jam: string; driver: string;
-    no_kendaraan: string; sampel: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
+    no_kendaraan: string; sampelNota?: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
   let form: Form | null = null;
   let kunci = crypto.randomUUID();
   let lihat: Nota | null = null;
@@ -143,7 +155,8 @@
     kembalikanFokus('nota', pembukaNota, notaBaru);
   }
 
-  $: pratinjau = form ? hitungGrading(aturan, form.sampel, form.janjang_tiket ?? 0, form.tbs_kg ?? 0, form.harga ?? 0, form.janjang) : null;
+  $: targetNota = form?.sampelNota ?? targetSampel;
+  $: pratinjau = form ? hitungGrading(aturan, targetNota, form.janjang_tiket ?? 0, form.tbs_kg ?? 0, form.harga ?? 0, form.janjang) : null;
 
   async function muatNota() {
     daftar = (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai, petani: filterPetani, status: filterStatus }), opsi())).nota;
@@ -151,7 +164,7 @@
 
   async function baru(event: MouseEvent) {
     pembukaNota = event.currentTarget as HTMLElement;
-    form = { petani_id: '', kebun: KEBUN, disivi: '', tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '', sampel: 125,
+    form = { petani_id: '', kebun: KEBUN, disivi: '', tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '',
       janjang_tiket: undefined, tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
     kunci = crypto.randomUUID();
     await tick();
@@ -163,7 +176,7 @@
     await jalan(async () => {
       const d = await api<Nota>(`/admin/tbs/nota/${n.id}`, opsi());
       form = { id: d.id, petani_id: d.petani_id, kebun: d.kebun, disivi: d.disivi ?? '', tanggal: d.tanggal, jam: d.jam ?? '',
-        driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', sampel: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
+        driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', sampelNota: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
         janjang_tiket: d.janjang_tiket ?? undefined, janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
       pembukaNota = asal;
     });
@@ -181,14 +194,20 @@
     if (!f.petani_id) { galat = 'Pilih petani.'; pilihanPetani.focus(); return; }
     if (pratinjau?.galat) { galat = pratinjau.galat; void fokusGalat(); return; }
     const body = { petani_id: f.petani_id, kebun: f.kebun, disivi: f.disivi || null, tanggal: f.tanggal, jam: f.jam || null,
-      driver: f.driver || null, no_kendaraan: f.no_kendaraan || null, sampel: f.sampel, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
+      driver: f.driver || null, no_kendaraan: f.no_kendaraan || null, sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
       janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: Math.floor(f.janjang[a.kategori] || 0) })) };
     void jalan(async () => {
       let id = f.id;
       if (id) await api(`/admin/tbs/nota/${id}`, opsi({ method: 'PUT', body }));
       else {
         try { id = (await api<{ id: number }>('/admin/tbs/nota', opsi({ method: 'POST', body, headers: { 'Idempotency-Key': kunci } }))).id; }
-        catch (e) { if (e instanceof ApiError && [400, 404, 409, 422].includes(e.status)) kunci = crypto.randomUUID(); throw e; }
+        catch (e) {
+          if (e instanceof ApiError && [400, 404, 409, 422].includes(e.status)) {
+            kunci = crypto.randomUUID();
+            if (e.code === 'TARGET_SAMPEL_BERUBAH') await muatAturan(false);
+          }
+          throw e;
+        }
       }
       form = null;
       pesan = 'Nota disimpan.';
@@ -279,12 +298,13 @@
     }, pembukaPetani.isConnected ? pembukaPetani : petaniBaru);
   }
 
-  let kolomAturan: HTMLInputElement[] = [];
+  let kolomTarget: HTMLInputElement;
 
   async function batalAturan() {
     aturanEdit = aturan.map(a => ({ ...a }));
+    targetSampelEdit = targetSampel;
     await tick();
-    if (document.activeElement === document.body) kolomAturan[0]?.focus();
+    if (document.activeElement === document.body) kolomTarget.focus();
   }
 
   function simpanAturan() {
@@ -292,7 +312,11 @@
     const salah = aturanEdit.find(a => !(di(a.ambang, 0, 100) && di(a.faktor, 0, 1000) && di(a.toleransi, 0, 100)
       && Number.isInteger(a.pembulatan) && di(a.pembulatan, 1, 100000)));
     if (salah) { galat = `Isi ambang (0–100), faktor (0–1000), pembulatan (1–100000 kg) dan toleransi (0–100) untuk ${salah.nama}.`; void fokusGalat(); return; }
-    void jalan(async () => { await api('/admin/tbs/aturan', opsi({ method: 'PUT', body: aturanEdit })); pesan = 'Aturan grading disimpan.'; await muatMaster(); }, kolomAturan[0]);
+    void jalan(async () => {
+      await api('/admin/tbs/aturan', opsi({ method: 'PUT', body: { aturan: aturanEdit, target_sampel: targetSampelEdit } }));
+      pesan = 'Aturan grading disimpan.';
+      await muatAturan();
+    }, kolomTarget);
   }
 
   void jalan(async () => { await muatMaster(); await muatNota(); await muatBayar(); });
@@ -313,7 +337,7 @@
   <div class="panel beli-panel" id="tbs-panel-nota" role="tabpanel" aria-labelledby="tbs-tab-nota" hidden={tab !== 'nota'}>
     <header class="beli-baris-judul">
       <h2>Nota timbang &amp; grading</h2>
-      <button class="primary tbs-ikon" type="button" disabled={sibuk || !petaniAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
+      <button class="primary tbs-ikon" type="button" disabled={sibuk || !targetSampel || !petaniAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
     </header>
     {#if !petaniAktif.length}<p class="tbs-muted">Tambahkan petani di tab Petani terlebih dahulu.</p>{/if}
 
@@ -328,14 +352,13 @@
         <label>Jam timbang <input type="time" bind:value={form.jam} /></label>
         <label>Nama driver <input maxlength="60" bind:value={form.driver} /></label>
         <label>No. kendaraan <input maxlength="20" bind:value={form.no_kendaraan} /></label>
-        <label>Target sampel (janjang) <input type="number" min="1" step="1" required bind:value={form.sampel} /></label>
         <label>Janjang tiket timbang <input type="number" min="1" step="1" required bind:value={form.janjang_tiket} /></label>
         <label>Total TBS (kg) <input type="number" min="1" step="1" required bind:value={form.tbs_kg} /></label>
         <label>Harga TBS (Rp/kg) <input type="number" min="1" step="1" required bind:value={form.harga} /></label>
 
         <div class="tbs-wide">
           <table class="beli-tabel">
-            <caption>Sampel grading — isi jumlah janjang; RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
+            <caption>Sampel grading (target {angka(targetNota)} janjang) — isi jumlah janjang; RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
             <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Denda (kg)</th></tr></thead>
             <tbody>
               {#each aturan as a, i (a.kategori)}
@@ -458,11 +481,14 @@
     <p class="tbs-muted">Grading % = janjang × 100 ÷ target sampel. Denda (kg) = max(0, grading % − ambang %) × faktor % × netto, dibulatkan ke kelipatan pembulatan terdekat. Toleransi hanya penanda laporan, tidak memengaruhi denda. Sesuaikan dengan aturan POM; perubahan berlaku untuk nota yang disimpan berikutnya.</p>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Menangani pintasan dari kontrol di dalam formulir.) -->
     <form aria-label="Aturan denda grading" on:keydown={(event) => tombolForm(event, aturanBerubah ? batalAturan : undefined)} on:submit|preventDefault={simpanAturan}>
+      <label>Target sampel (janjang)
+        <input class="tbs-jj" type="number" min="1" max="99999" step="1" required bind:this={kolomTarget} bind:value={targetSampelEdit} />
+      </label>
       <table class="beli-tabel tbs-aturan">
         <thead><tr><th>Kategori</th><th class="beli-angka">Ambang (%)</th><th class="beli-angka">Faktor netto (%)</th><th class="beli-angka">Pembulatan (kg)</th><th class="beli-angka">Toleransi (%)</th></tr></thead>
-        <tbody>{#each aturanEdit as a, i (a.kategori)}
+        <tbody>{#each aturanEdit as a (a.kategori)}
           <tr><th scope="row">{a.nama}</th>
-            <td class="beli-angka"><input type="number" min="0" max="100" step="0.01" required aria-label={'Ambang ' + a.nama} bind:this={kolomAturan[i]} bind:value={a.ambang} /></td>
+            <td class="beli-angka"><input type="number" min="0" max="100" step="0.01" required aria-label={'Ambang ' + a.nama} bind:value={a.ambang} /></td>
             <td class="beli-angka"><input type="number" min="0" max="1000" step="0.01" required aria-label={'Faktor netto ' + a.nama} bind:value={a.faktor} /></td>
             <td class="beli-angka"><input type="number" min="1" max="100000" step="1" required aria-label={'Pembulatan ' + a.nama} bind:value={a.pembulatan} /></td>
             <td class="beli-angka"><input type="number" min="0" max="100" step="0.01" required aria-label={'Toleransi ' + a.nama} bind:value={a.toleransi} /></td></tr>

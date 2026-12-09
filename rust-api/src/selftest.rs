@@ -9,7 +9,7 @@ use oracle::Connection;
 
 use crate::{
     auth::Role,
-    db::{dashboard, faktur, katalog, opname, opt, pembelian, persediaan, supplier, user},
+    db::{dashboard, faktur, katalog, opname, opt, pembelian, persediaan, supplier, tbs, user},
     error::{AppError, AppResult},
 };
 
@@ -71,6 +71,10 @@ pub fn jalankan(conn: &Connection) -> AppResult<Vec<Hasil>> {
     let (hari, _) = faktur::sekarang(conn)?;
     let awal = NaiveDate::from_ymd_opt(hari.year(), 1, 1).expect("1 Jan");
     let mut h: Vec<Hasil> = Vec::new();
+    h.push(cek("Pengaturan grading TBS", || {
+        let p = tbs::pengaturan_grading(conn)?;
+        Ok(format!("target {} janjang, {} kategori", p.target_sampel, p.aturan.len()))
+    }));
 
     // Skema yang dibutuhkan fitur baru, termasuk jalur TULIS opname (diverifikasi lewat metadata, tanpa menulis).
     let skema: &[(&str, &[&str])] = &[

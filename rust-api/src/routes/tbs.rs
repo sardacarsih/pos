@@ -4,6 +4,7 @@ use axum::{
     http::HeaderMap,
 };
 use oracle::Connection;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{AppState, Auth, idempotency_key};
@@ -45,11 +46,24 @@ pub async fn petani_ubah(
 }
 
 pub async fn aturan(State(s): State<AppState>, a: Auth) -> AppResult<Json<Value>> {
-    jalankan(s, a, |c, _| Ok(json!({ "aturan": tbs::aturan(c)? }))).await
+    jalankan(s, a, |c, _| {
+        let p = tbs::pengaturan_grading(c)?;
+        Ok(json!({ "aturan": p.aturan, "target_sampel": p.target_sampel }))
+    }).await
 }
 
-pub async fn aturan_ubah(State(s): State<AppState>, a: Auth, Json(req): Json<Vec<tbs::Aturan>>) -> AppResult<Json<Value>> {
-    jalankan(s, a, move |c, _| tbs::simpan_aturan(c, &req)).await
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum AturanReq {
+    Pengaturan(tbs::PengaturanGrading),
+    Kategori(Vec<tbs::Aturan>),
+}
+
+pub async fn aturan_ubah(State(s): State<AppState>, a: Auth, Json(req): Json<AturanReq>) -> AppResult<Json<Value>> {
+    jalankan(s, a, move |c, _| match req {
+        AturanReq::Pengaturan(p) => tbs::simpan_aturan(c, &p.aturan, Some(p.target_sampel)),
+        AturanReq::Kategori(aturan) => tbs::simpan_aturan(c, &aturan, None),
+    }).await
 }
 
 pub async fn nota(State(s): State<AppState>, a: Auth, Query(q): Query<tbs::FilterNota>) -> AppResult<Json<Value>> {
