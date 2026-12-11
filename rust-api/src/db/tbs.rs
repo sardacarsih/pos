@@ -449,6 +449,7 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     let kebun = teks(&p.kebun, 100, "Kebun")?;
     let jam = teks(p.jam.as_deref().unwrap_or_default(), 5, "Jam timbang")?;
     let driver = teks(p.driver.as_deref().unwrap_or_default(), 60, "Nama driver")?;
+    // No. kendaraan boleh di luar master kendaraan (diketik bebas di form).
     let kendaraan = teks(p.no_kendaraan.as_deref().unwrap_or_default(), 20, "No. kendaraan")?.to_uppercase();
     let spb = teks(p.no_spb.as_deref().unwrap_or_default(), 30, "No. SPB")?.to_uppercase();
     if chrono::NaiveTime::parse_from_str(&jam, "%H:%M").is_err() {
@@ -463,13 +464,6 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
         &[("id", &p.divisi_id)],
     ))?
     .ok_or_else(|| AppError::validation("Divisi tidak ditemukan atau tidak aktif"))?;
-    let ada: i64 = c.query_row_as_named(
-        "SELECT COUNT(*) FROM MOB_TBS_KENDARAAN WHERE NO_POLISI=:np AND AKTIF='Y'",
-        &[("np", &kendaraan)],
-    )?;
-    if ada == 0 {
-        return Err(AppError::validation("Kendaraan tidak ditemukan atau tidak aktif"));
-    }
     let dipakai: i64 = c.query_row_as_named(
         "SELECT COUNT(*) FROM MOB_TBS_NOTA WHERE NO_SPB=:s AND ID<>NVL(:id,-1)",
         &[("s", &spb), ("id", &id)],

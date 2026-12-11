@@ -150,7 +150,7 @@ def test_browser(url, password, date):
             ("Janjang tiket timbang", "125"), ("Total TBS (kg)", "2140"), ("Harga TBS (Rp/kg)", "3150"),
         ]:
             form.get_by_label(label, exact=True).fill(value)
-        form.get_by_label("No. kendaraan").select_option("KH 8954 SD")
+        form.get_by_label("No. kendaraan").fill("KH 8954 SD")
         save.click()
         expect(alert).to_have_text("Nama driver wajib diisi.")
         expect(form.get_by_label("Nama driver")).to_be_focused()
@@ -185,7 +185,6 @@ def test_browser(url, password, date):
         headers = {"Authorization": f"Bearer {token}"}
         for patch, label in [
             ({"driver": "   "}, "Nama driver"), ({"jam": "25:00"}, "Jam timbang"),
-            ({"no_kendaraan": "XX 1 YY"}, "Kendaraan"),
             ({"janjang": [row for row in body["janjang"] if row["kategori"] != 1], "no_spb": f"SPB-E2E-{uuid.uuid4().hex[:8]}"},
              "Janjang UN RIPE"),
             ({}, "No. SPB"),
