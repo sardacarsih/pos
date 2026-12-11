@@ -152,7 +152,7 @@
   let dari = awalBulan(), sampai = hariIni(), filterDivisi: number | '' = '', filterStatus = '';
   let daftar: Nota[] = [];
   type Form = { id?: number; divisi_id: number | ''; kebun: string; tanggal: string; jam: string; driver: string;
-    no_kendaraan: string; sampelNota?: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
+    no_kendaraan: string; no_spb: string; sampelNota?: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
   let form: Form | null = null;
   let kunci = crypto.randomUUID();
   let lihat: Nota | null = null;
@@ -195,7 +195,7 @@
 
   async function baru(event: MouseEvent) {
     pembukaNota = event.currentTarget as HTMLElement;
-    form = { divisi_id: '', kebun: KEBUN, tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '',
+    form = { divisi_id: '', kebun: KEBUN, tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '', no_spb: '',
       janjang_tiket: undefined, tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
     kunci = crypto.randomUUID();
     await tick();
@@ -207,7 +207,7 @@
     await jalan(async () => {
       const d = await api<Nota>(`/admin/tbs/nota/${n.id}`, opsi());
       form = { id: d.id, divisi_id: d.divisi_id, kebun: d.kebun, tanggal: d.tanggal, jam: d.jam ?? '',
-        driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', sampelNota: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
+        driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', no_spb: d.no_spb ?? '', sampelNota: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
         janjang_tiket: d.janjang_tiket ?? undefined, janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
       pembukaNota = asal;
     });
@@ -224,7 +224,7 @@
     if (!f) return;
     if (pratinjau?.galat) { beriTahu(pratinjau.galat, true); return; }
     const body = { divisi_id: f.divisi_id, kebun: f.kebun, tanggal: f.tanggal, jam: f.jam,
-      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan, sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
+      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan, no_spb: f.no_spb.trim(), sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
       janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: f.janjang[a.kategori] })) };
     void jalan(async () => {
       let id = f.id;
@@ -416,6 +416,7 @@
         <label>No. kendaraan <select required bind:value={form.no_kendaraan} on:change={pilihKendaraan}>
           <option value="">Pilih</option>{#each kendaraanAktif as k (k.id)}<option value={k.no_polisi}>{k.no_polisi}{k.driver ? ' — ' + k.driver : ''}</option>{/each}</select></label>
         <label>Nama driver <input maxlength="60" required bind:value={form.driver} /></label>
+        <label>No. SPB <input maxlength="30" required bind:value={form.no_spb} /></label>
         <label>Janjang tiket timbang <input type="number" min="1" max="9999999" step="1" required bind:value={form.janjang_tiket} /></label>
         <label>Total TBS (kg) <input type="number" min="1" max="1000000000" step="1" required bind:value={form.tbs_kg} /></label>
         <label>Harga TBS (Rp/kg) <input type="number" min="1" max="100000000" step="1" required bind:value={form.harga} /></label>
@@ -457,10 +458,10 @@
     </form>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
     <div class="beli-gulir" role="region" aria-label="Daftar nota TBS" tabindex="0"><table class="beli-tabel" aria-busy={sibuk}>
-      <thead><tr><th>Nomor</th><th>Tanggal</th><th>Divisi</th><th>Kendaraan</th><th class="beli-angka">TBS</th><th class="beli-angka">Potongan</th>
+      <thead><tr><th>Nomor</th><th>Tanggal</th><th>Divisi</th><th>Kendaraan</th><th>SPB</th><th class="beli-angka">TBS</th><th class="beli-angka">Potongan</th>
         <th class="beli-angka">Netto</th><th class="beli-angka">Total</th><th>Status</th><th></th></tr></thead>
       <tbody>{#each daftar as n (n.id)}
-        <tr><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.divisi_nama}</td><td>{n.no_kendaraan ?? '—'}</td>
+        <tr><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.divisi_nama}</td><td>{n.no_kendaraan ?? '—'}</td><td>{n.no_spb ?? '—'}</td>
           <td class="beli-angka">{angka(n.tbs_kg)}</td><td class="beli-angka">{angka(n.potongan_kg)}</td><td class="beli-angka">{angka(n.netto_kg)}</td>
           <td class="beli-angka">{rpBeli(n.total)}</td>
           <td>{#if n.tgl_bayar}<span class="beli-status">dibayar {n.tgl_bayar}</span>{:else}<span class="beli-status gagal">belum</span>{/if}</td>
@@ -471,7 +472,7 @@
               <IconButton icon={Trash2} danger label={'Hapus nota ' + n.nomor} hint="Hapus nota" disabled={sibuk} on:click={() => hapus(n)} />
             {/if}
           </td></tr>
-      {:else}<tr><td class="beli-kosong" colspan="10">Belum ada nota pada rentang ini.</td></tr>{/each}</tbody>
+      {:else}<tr><td class="beli-kosong" colspan="11">Belum ada nota pada rentang ini.</td></tr>{/each}</tbody>
     </table></div>
   </div>
 

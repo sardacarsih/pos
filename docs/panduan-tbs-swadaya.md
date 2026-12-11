@@ -89,6 +89,7 @@ Buka tab **Nota TBS** → klik **Input nota**, lalu isi data dari tiket timbang 
 | Jam timbang | jam masuk | 16:38 |
 | No. kendaraan | pilih dari daftar kendaraan | DT 20 FKK |
 | Nama driver | terisi dari driver default kendaraan; ubah jika berbeda di tiket | DRIVER FBM |
+| No. SPB | nomor surat pengantar buah; wajib, disimpan huruf besar, dan satu nomor hanya boleh dipakai satu nota | SPB-0001 |
 | Janjang tiket timbang | jumlah janjang di tiket | 125 |
 | Total TBS (kg) | berat netto tiket timbang | 6000 |
 | Harga TBS (Rp/kg) | harga hari itu | 3200 |

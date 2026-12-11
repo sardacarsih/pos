@@ -20,6 +20,7 @@
     <dl>
       <dt>NAMA DRIVER</dt><dd>: {nota.driver ?? '-'}</dd>
       <dt>NO. KENDARAAN</dt><dd>: {nota.no_kendaraan ?? '-'}</dd>
+      <dt>NO. SPB</dt><dd>: {nota.no_spb ?? '-'}</dd>
       <dt>JAM TIMBANG</dt><dd>: {nota.jam ?? '-'}</dd>
     </dl>
   </div>

@@ -146,7 +146,7 @@ def test_browser(url, password, date):
         expect(alert).to_have_text("Jam timbang wajib diisi.")
         expect(form.get_by_label("Jam timbang")).to_be_focused()
         for label, value in [
-            ("Jam timbang", "11:05"), ("Nama driver", "   "),
+            ("Jam timbang", "11:05"), ("Nama driver", "   "), ("No. SPB", f"SPB-E2E-{uuid.uuid4().hex[:8]}"),
             ("Janjang tiket timbang", "125"), ("Total TBS (kg)", "2140"), ("Harga TBS (Rp/kg)", "3150"),
         ]:
             form.get_by_label(label, exact=True).fill(value)
@@ -186,13 +186,15 @@ def test_browser(url, password, date):
         for patch, label in [
             ({"driver": "   "}, "Nama driver"), ({"jam": "25:00"}, "Jam timbang"),
             ({"no_kendaraan": "XX 1 YY"}, "Kendaraan"),
-            ({"janjang": [row for row in body["janjang"] if row["kategori"] != 1]}, "Janjang UN RIPE"),
+            ({"janjang": [row for row in body["janjang"] if row["kategori"] != 1], "no_spb": f"SPB-E2E-{uuid.uuid4().hex[:8]}"},
+             "Janjang UN RIPE"),
+            ({}, "No. SPB"),
         ]:
             rejected = page.request.post(
                 api, data={**body, **patch},
                 headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
             )
-            assert rejected.status in (400, 422) and label in rejected.text(), (rejected.status, rejected.text())
+            assert rejected.status in (400, 409, 422) and label in rejected.text(), (rejected.status, rejected.text())
 
         page.get_by_role("button", name=f"Ubah nota {nomor}").click()
         edit = page.get_by_role("form", name="Ubah nota")

@@ -118,6 +118,7 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         form.get_by_label("Jam timbang").fill("11:05")
         form.get_by_label("No. kendaraan").select_option("KH 8954 SD")
         expect(form.get_by_label("Nama driver")).to_have_value("DIKI")
+        form.get_by_label("No. SPB").fill("SPB-001")
         expect(form.get_by_label("Target sampel (janjang)")).to_have_count(0)
         expect(form.locator("caption")).to_contain_text("target 125 janjang")
         form.get_by_label("Janjang tiket timbang").fill("125")
@@ -154,7 +155,7 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         else:
             expect(page.get_by_role("alert")).to_contain_text("berhenti di sini")
         body = kiriman[0]
-        assert (body["divisi_id"], body["no_kendaraan"], body["driver"]) == (1, "KH 8954 SD", "DIKI"), body
+        assert (body["divisi_id"], body["no_kendaraan"], body["driver"], body["no_spb"]) == (1, "KH 8954 SD", "DIKI", "SPB-001"), body
         assert (body["sampel"], body["janjang_tiket"], body["tbs_kg"], body["harga"]) == (125, 125, 2140, 3150), body
         assert {j["kategori"]: j["janjang"] for j in body["janjang"] if j["janjang"]} == {2: 6, 4: 8, 7: 8}, body
         browser.close()
