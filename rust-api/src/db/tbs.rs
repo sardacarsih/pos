@@ -228,19 +228,38 @@ pub fn simpan_petani(c: &Connection, id: Option<i64>, p: &PetaniReq) -> AppResul
 
 // ---------- Aturan ----------
 
-pub fn aturan(c: &Connection) -> AppResult<Vec<Aturan>> {
-    let mut out = Vec::new();
-    for r in c.query("SELECT KATEGORI,NAMA,AMBANG,FAKTOR_PCT,PEMBULATAN,TOLERANSI FROM MOB_TBS_ATURAN ORDER BY KATEGORI", &[])? {
+#[derive(Serialize, Deserialize)]
+pub struct PengaturanGrading {
+    pub target_sampel: i64,
+    pub aturan: Vec<Aturan>,
+}
+
+pub fn pengaturan_grading(c: &Connection) -> AppResult<PengaturanGrading> {
+    let mut aturan = Vec::new();
+    let mut target_sampel = None;
+    for r in c.query(
+        "SELECT a.KATEGORI,a.NAMA,a.AMBANG,a.FAKTOR_PCT,a.PEMBULATAN,a.TOLERANSI,p.TARGET_SAMPEL
+         FROM MOB_TBS_ATURAN a CROSS JOIN MOB_TBS_PENGATURAN p WHERE p.ID=1 ORDER BY a.KATEGORI",
+        &[],
+    )? {
         let r = r?;
-        out.push(Aturan {
+        target_sampel = Some(r.get(6)?);
+        aturan.push(Aturan {
             kategori: r.get(0)?, nama: r.get(1)?, ambang: r.get(2)?, faktor: r.get(3)?, pembulatan: r.get(4)?, toleransi: r.get(5)?,
         });
     }
-    Ok(out)
+    let target_sampel = target_sampel.ok_or_else(|| AppError::Internal("Pengaturan grading TBS belum tersedia".into()))?;
+    Ok(PengaturanGrading { target_sampel, aturan })
 }
 
-pub fn simpan_aturan(c: &Connection, daftar: &[Aturan]) -> AppResult<Value> {
+pub fn simpan_aturan(c: &Connection, daftar: &[Aturan], target_sampel: Option<i64>) -> AppResult<Value> {
     transaksi(c, || {
+        if let Some(target) = target_sampel {
+            if !(1..=99_999).contains(&target) {
+                return Err(AppError::validation("Target sampel harus antara 1 dan 99.999 janjang"));
+            }
+            c.execute("UPDATE MOB_TBS_PENGATURAN SET TARGET_SAMPEL=:1 WHERE ID=1", &[&target])?;
+        }
         for a in daftar {
             if !(0.0..=100.0).contains(&a.ambang) || !(0.0..=1000.0).contains(&a.faktor)
                 || !(1..=100_000).contains(&a.pembulatan) || !(0.0..=100.0).contains(&a.toleransi)
@@ -278,6 +297,7 @@ pub struct NotaReq {
     pub jam: Option<String>,
     pub driver: Option<String>,
     pub no_kendaraan: Option<String>,
+    /// Target yang digunakan untuk pratinjau, diverifikasi terhadap target resmi.
     pub sampel: i64,
     /// Jumlah janjang pada tiket timbang.
     pub janjang_tiket: i64,
@@ -356,21 +376,24 @@ pub fn detail_nota(c: &Connection, id: i64) -> AppResult<Value> {
 }
 
 /// Kunci nota yang belum dibayar.
-fn kunci_belum_bayar(c: &Connection, id: i64) -> AppResult<()> {
-    let r = opt(c.query_row_named("SELECT TGL_BAYAR FROM MOB_TBS_NOTA WHERE ID=:id FOR UPDATE", &[("id", &id)]))?
+fn kunci_belum_bayar(c: &Connection, id: i64) -> AppResult<i64> {
+    let r = opt(c.query_row_named("SELECT TGL_BAYAR,SAMPEL FROM MOB_TBS_NOTA WHERE ID=:id FOR UPDATE", &[("id", &id)]))?
         .ok_or_else(|| AppError::NotFound("Nota TBS tidak ditemukan".into()))?;
     if r.get::<_, Option<NaiveDateTime>>(0)?.is_some() {
         return Err(AppError::Conflict("Nota sudah dibayar; batalkan pembayaran dahulu".into()));
     }
-    Ok(())
+    Ok(r.get(1)?)
 }
 
 fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> AppResult<i64> {
     let kebun = teks(&p.kebun, 100, "Kebun")?;
-    let disivi = teks_opsional(p.disivi.as_deref(), 50, "Disivi")?;
-    let jam = teks_opsional(p.jam.as_deref(), 5, "Jam timbang")?;
-    let driver = teks_opsional(p.driver.as_deref(), 60, "Nama driver")?;
-    let kendaraan = teks_opsional(p.no_kendaraan.as_deref(), 20, "No. kendaraan")?.map(|k| k.to_uppercase());
+    let disivi = teks(p.disivi.as_deref().unwrap_or_default(), 50, "Disivi")?;
+    let jam = teks(p.jam.as_deref().unwrap_or_default(), 5, "Jam timbang")?;
+    let driver = teks(p.driver.as_deref().unwrap_or_default(), 60, "Nama driver")?;
+    let kendaraan = teks(p.no_kendaraan.as_deref().unwrap_or_default(), 20, "No. kendaraan")?.to_uppercase();
+    if chrono::NaiveTime::parse_from_str(&jam, "%H:%M").is_err() {
+        return Err(AppError::validation("Jam timbang tidak valid"));
+    }
     if p.tanggal > faktur::sekarang(c)?.0 {
         return Err(AppError::validation("Tanggal tidak boleh melewati hari ini"));
     }
@@ -379,15 +402,28 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
         return Err(AppError::validation("Petani tidak ditemukan atau tidak aktif"));
     }
     let jj: Vec<(i64, i64)> = p.janjang.iter().map(|j| (j.kategori, j.janjang)).collect();
-    let h = hitung(&aturan(c)?, p.sampel, p.janjang_tiket, p.tbs_kg, p.harga, &jj)?;
+    let pengaturan = pengaturan_grading(c)?;
+    let sampel = match id {
+        Some(id) => kunci_belum_bayar(c, id)?,
+        None => pengaturan.target_sampel,
+    };
+    if p.sampel != sampel {
+        return Err(AppError::Rule {
+            kode: "TARGET_SAMPEL_BERUBAH",
+            pesan: format!("Target sampel yang berlaku adalah {sampel} janjang. Periksa kembali pratinjau nota."),
+        });
+    }
+    if let Some(a) = pengaturan.aturan.iter().find(|a| a.kategori != RIPE && !jj.iter().any(|(k, _)| *k == a.kategori)) {
+        return Err(AppError::validation(format!("Janjang {} wajib diisi", a.nama)));
+    }
+    let h = hitung(&pengaturan.aturan, sampel, p.janjang_tiket, p.tbs_kg, p.harga, &jj)?;
     let id = match id {
         Some(id) => {
-            kunci_belum_bayar(c, id)?;
             c.execute_named(
                 "UPDATE MOB_TBS_NOTA SET PETANI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
                    SAMPEL=:sp,JANJANG_TIKET=:jt,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
                 &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &p.sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
             )?;
             c.execute_named("DELETE FROM MOB_TBS_GRADING WHERE NOTA_ID=:id", &[("id", &id)])?;
@@ -399,7 +435,7 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
                    NETTO_KG,HARGA,TOTAL,DIBUAT_USER)
                  VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:jt,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
                 &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &p.sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
             )?
             .returned_values::<_, i64>("id")?
