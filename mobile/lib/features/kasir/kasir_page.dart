@@ -218,6 +218,8 @@ class _KasirPageState extends ConsumerState<KasirPage> {
           }
         },
         simpan: (siap) => api.simpan(
+          pelangganPosId: siap.pelangganPosId,
+          metodeBayar: siap.metodeBayar,
           idempotencyKey: siap.key,
           nomor: siap.nomor!,
           nik: siap.nik,

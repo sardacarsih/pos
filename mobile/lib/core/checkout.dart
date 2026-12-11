@@ -14,10 +14,14 @@ class CheckoutDraft {
     required this.uangBayar,
     required this.baris,
     this.nomor,
+    this.pelangganPosId,
+    this.metodeBayar,
   });
 
   final String key;
   final String? nomor;
+  final int? pelangganPosId;
+  final String? metodeBayar;
   final String nik;
   final int tenor;
   final int? uangBayar;
@@ -26,6 +30,8 @@ class CheckoutDraft {
   CheckoutDraft withNomor(String value) => CheckoutDraft(
     key: key,
     nomor: value,
+    pelangganPosId: pelangganPosId,
+    metodeBayar: metodeBayar,
     nik: nik,
     tenor: tenor,
     uangBayar: uangBayar,
@@ -35,6 +41,8 @@ class CheckoutDraft {
   Map<String, Object?> toJson() => {
     'key': key,
     'nomor': nomor,
+    'pelanggan_pos_id': pelangganPosId,
+    'metode_bayar': metodeBayar,
     'nik': nik,
     'tenor': tenor,
     'uang_bayar': uangBayar,
@@ -44,6 +52,8 @@ class CheckoutDraft {
   factory CheckoutDraft.fromJson(Map<String, dynamic> json) => CheckoutDraft(
     key: json['key'] as String,
     nomor: json['nomor'] as String?,
+    pelangganPosId: (json['pelanggan_pos_id'] as num?)?.toInt(),
+    metodeBayar: json['metode_bayar'] as String?,
     nik: json['nik'] as String,
     tenor: (json['tenor'] as num).toInt(),
     uangBayar: (json['uang_bayar'] as num?)?.toInt(),

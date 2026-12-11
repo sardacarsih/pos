@@ -63,6 +63,26 @@ void main() {
   });
 
   test(
+    'nonmember identity and credit method survive restoring the draft',
+    () {
+      const draft = CheckoutDraft(
+        key: 'd9428888-122b-4f8a-8e3c-20d3c7eab5f1',
+        nik: '',
+        tenor: 3,
+        uangBayar: null,
+        pelangganPosId: 23,
+        metodeBayar: 'KREDIT',
+        baris: [{'product_id': 8, 'qty': 1}],
+      );
+      final copy = CheckoutDraft.fromJson(draft.withNomor('BBM-1').toJson());
+      expect(copy.pelangganPosId, 23);
+      expect(copy.metodeBayar, 'KREDIT');
+      expect(copy.nomor, 'BBM-1');
+      expect(copy.nik, isEmpty);
+    },
+  );
+
+  test(
     'restart recovery fetches committed invoice without resubmitting',
     () async {
       const userId = 7;
