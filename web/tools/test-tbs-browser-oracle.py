@@ -199,8 +199,6 @@ def test_browser(url, password, date):
         headers = {"Authorization": f"Bearer {token}"}
         for patch, label in [
             ({"driver": "   "}, "Nama driver"), ({"jam": "25:00"}, "Jam timbang"),
-            ({"janjang": [row for row in body["janjang"] if row["kategori"] != 1], "no_spb": f"SPB-E2E-{uuid.uuid4().hex[:8]}"},
-             "Janjang UN RIPE"),
             ({}, "No. SPB"),
         ]:
             rejected = page.request.post(

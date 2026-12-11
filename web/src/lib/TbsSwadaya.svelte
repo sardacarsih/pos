@@ -235,7 +235,7 @@
     if (pratinjau?.galat) { beriTahu(pratinjau.galat, true); return; }
     const body = { divisi_id: f.divisi_id, kebun: f.kebun, tanggal: f.tanggal, jam: f.jam,
       driver: f.driver.trim(), no_kendaraan: f.no_kendaraan.trim(), no_spb: f.no_spb.trim(), sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
-      janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: f.janjang[a.kategori] })) };
+      janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: Number.isFinite(f.janjang[a.kategori]) ? f.janjang[a.kategori] : 0 })) };
     void jalan(async () => {
       let id = f.id;
       if (id) await api(`/admin/tbs/nota/${id}`, opsi({ method: 'PUT', body }));
@@ -450,14 +450,14 @@
 
         <div class="tbs-wide">
           <table class="beli-tabel">
-            <caption>Sampel grading (target {angka(targetNota)} janjang) — isi jumlah janjang (0 jika tidak ada); RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
+            <caption>Sampel grading (target {angka(targetNota)} janjang) — isi jumlah janjang (kosong = 0); RIPE = min(target, janjang tiket) − kategori lain; LONG STALK tidak ikut total sampel.</caption>
             <thead><tr><th>No</th><th>Deskripsi</th><th class="beli-angka">Janjang</th><th class="beli-angka">Grading (%)</th><th class="beli-angka">Denda (kg)</th></tr></thead>
             <tbody>
               {#each aturan as a, i (a.kategori)}
                 {@const b = pratinjau?.baris[i]}
                 <tr><td>{i + 1}</td><th scope="row">{a.nama}</th>
                   <td class="beli-angka">{#if a.kategori === RIPE}{b?.janjang ?? ''}{:else}
-                    <input class="tbs-jj" type="number" min="0" max="99999" step="1" required aria-label={'Janjang ' + a.nama} bind:value={form.janjang[a.kategori]} />{/if}</td>
+                    <input class="tbs-jj" type="number" min="0" max="99999" step="1" placeholder="0" aria-label={'Janjang ' + a.nama} bind:value={form.janjang[a.kategori]} />{/if}</td>
                   <td class="beli-angka">{b ? angka(b.persen, 1) : ''}</td>
                   <td class="beli-angka">{b?.denda_kg ? angka(b.denda_kg) : '-'}</td></tr>
               {/each}
