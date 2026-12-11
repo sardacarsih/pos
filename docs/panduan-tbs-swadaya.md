@@ -2,12 +2,26 @@
 
 Panduan ini untuk petugas koperasi yang mencatat pembelian TBS (tandan buah segar) dari petani swadaya. Alurnya: siapkan aturan grading dan data petani, input nota timbang dan grading, lalu bayar petani dari kas TBS.
 
-> Semua gambar di panduan ini adalah tangkapan layar uji tanggal **11/12/2026**. Datanya diambil dari laporan grading PKS (`grading.xlsx`, unit DT 20 FKK, kebun FAJAR BALAI MANDIRI). Nota uji itu sudah dibatalkan dan dihapus setelah pengujian.
+> Semua gambar di panduan ini adalah tangkapan layar uji tanggal **11/12/2026**. Datanya diambil dari laporan grading PKS (`grading.xlsx`, unit DT 20 FKK, kebun FAJAR BALAI MANDIRI). Nota uji itu sudah dibatalkan dan dihapus setelah pengujian. Hasil uji di server produksi (admin.kopkarksk.com) ada di bagian [Hasil uji produksi](#hasil-uji-produksi-11122026).
+
+## 0. Persiapan sebelum mulai (sekali)
+
+Sudah disiapkan di produksi pada 11/12/2026:
+
+| Hal | Isi di produksi | Catatan |
+|---|---|---|
+| Akun kas untuk TBS | `KAS-TBS — Kas Pembelian TBS`, jenis KAS, saldo awal Rp 0 per 26/11/2026 | **Bukan** default tunai, jadi penjualan tunai tidak ikut masuk ke kas TBS |
+| Akun kas utama | `KAS-UTAMA — Kas Utama`, jenis KAS, saldo awal Rp 0 per 26/11/2026 | **Default** untuk transaksi tunai (penjualan) |
+| Aturan grading | Nilai KSK (lihat bagian 1), target sampel 125 janjang | |
+| Nomor nota | Mulai dari **TBS-000001** | Nomor nota yang dihapus tidak dipakai ulang |
+
+Sebelum membayar nota pertama, catat uang modal yang diserahkan ke kas TBS lewat **Kas & Bank → Catat Mutasi** (kas masuk ke `KAS-TBS`). Jika tidak dicatat, saldo kas TBS akan minus setelah pembayaran. Pembayaran tidak boleh bertanggal sebelum tanggal saldo awal akun.
 
 ## Ringkasan alur
 
 | No | Langkah | Menu | Siapa |
 |---|---|---|---|
+| 0 | Siapkan akun kas TBS dan catat modal kas (sekali) | **Kas & Bank** → Akun / Catat Mutasi | Admin |
 | 1 | Periksa aturan grading (sekali, atau saat aturan POM berubah) | TBS Swadaya → **Aturan grading** | Admin |
 | 2 | Daftarkan petani baru (sekali per petani) | TBS Swadaya → **Petani** | Admin |
 | 3 | Input nota timbang dan grading tiap truk masuk | TBS Swadaya → **Nota TBS** | Admin |
@@ -34,7 +48,9 @@ Tab **Aturan grading** menyimpan parameter denda per kategori. Nilainya harus sa
 | ABNORMAL | 5 | 50 | denda hanya kelebihan di atas 5% |
 | LONG STALK | 0 | 1 | tidak ikut total sampel |
 
-**Target sampel** = 125 janjang. **Pembulatan** = 10 kg. Kolom **Toleransi** hanya penanda di laporan dan tidak memengaruhi denda.
+**Target sampel** = 125 janjang. Target diisi di tab ini (isian **Target sampel (janjang)** di atas tabel), bukan di form nota. Form Input nota hanya menampilkannya sebagai keterangan "target 125 janjang", sehingga operator tidak bisa mengubah target per nota. Jika admin mengubah target saat operator sedang mengisi nota, nota ditolak dengan pesan *"Target sampel yang berlaku adalah … janjang. Periksa kembali pratinjau nota."* Pratinjau dimuat ulang dengan target baru; periksa angkanya lalu simpan lagi.
+
+**Pembulatan** = 10 kg. Kolom **Toleransi** hanya penanda di laporan dan tidak memengaruhi denda.
 
 **Rumus:**
 
@@ -148,6 +164,7 @@ Batal bayar hanya bisa dilakukan jika periode tanggal bayarnya masih terbuka.
 - [ ] Setiap tiket timbang sudah diinput, dan janjang grading semua kategori terisi (0 bila tidak ada).
 - [ ] Angka potongan dan netto di nota sama dengan lembar grading PKS.
 - [ ] Nota dicetak dan diserahkan ke petani.
+- [ ] Uang modal yang masuk ke kas TBS sudah dicatat lewat Catat Mutasi (kas masuk `KAS-TBS`).
 - [ ] Pembayaran dilakukan dari akun **KAS-TBS** dengan tanggal bayar yang benar.
 - [ ] Buku kas KAS-TBS dicocokkan dengan uang fisik di akhir hari.
 
@@ -179,3 +196,27 @@ Data: unit DT 20 FKK, TBS 6.000 kg, sampel 125 janjang, harga Rp 3.200/kg.
 | Hapus nota uji | Nota terhapus |
 
 Selain uji di layar, rumus web app juga dibandingkan dengan rumus sel Excel untuk 20.000 kombinasi data acak, dan hasilnya tidak ada selisih (uji otomatis `web/src/lib/tbs.test.ts`).
+
+## Hasil uji produksi 11/12/2026
+
+Server: **admin.kopkarksk.com** / api.kopkarksk.com, versi `main` 48e4844 (target sampel di tab Aturan grading). Data uji sama dengan tabel di atas, petani KKL-01.
+
+| Langkah yang diuji | Hasil |
+|---|---|
+| Aturan grading produksi | Sudah nilai KSK (0/50, 3/50, 0/0, 5/25, 0/100, 0/50, 5/50, 0/1), pembulatan 10, target sampel 125 |
+| Form Input nota | Tidak ada isian target; tampil keterangan "target 125 janjang" |
+| Pratinjau grading per kategori | 20 / 30 / – / 10 / 50 / 20 / 20 / 10 kg, sama dengan Excel |
+| Nota tersimpan dan cetakan | Potongan 160 kg (2,67%), netto 5.840 kg, total Rp 18.688.000 |
+| Hapus nota uji | Nota terhapus; database produksi kembali 0 nota, 0 grading, 0 mutasi kas |
+| Reset nomor nota | Nomor nota berikutnya **TBS-000001** |
+
+**Pembayaran KAS tidak diuji di produksi**, supaya buku kas produksi tetap bersih dan nomor TBS-000001 tidak terpakai oleh nota uji. Alur pembayaran diuji di server lokal dengan kode yang sama (48e4844):
+
+| Langkah | Hasil | Saldo KAS-TBS (lokal) |
+|---|---|---|
+| Sebelum uji | – | −Rp 7.015.000 |
+| Bayar TBS-000062 dari KAS-TBS | Kas keluar Rp 18.688.000, ref `TBS-62` | −Rp 25.703.000 |
+| Batal bayar | Koreksi kas masuk Rp 18.688.000, ref `TBS-62` | −Rp 7.015.000 (kembali) |
+| Hapus nota uji | Nota terhapus | tetap |
+
+Pembayaran pertama di produksi sebaiknya diawasi: setelah membayar, cocokkan barisnya di **Kas & Bank → Buku Kas / Bank** akun `KAS-TBS` (bagian 6).
