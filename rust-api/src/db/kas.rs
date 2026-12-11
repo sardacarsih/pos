@@ -358,7 +358,7 @@ const SUMBER: [(&str, &str); 4] = [
         "TBS",
         "SELECT 'TBS-' || n.ID || CASE WHEN NVL(n.BAYAR_KE, 1) > 1 THEN '-' || n.BAYAR_KE END REF, n.TGL_BAYAR TGL, NVL(n.AKUN_ID, :kas) AKUN, -n.TOTAL NILAI,
                 SUBSTR('Bayar TBS-' || LPAD(n.ID, 6, '0') || ' ' || p.NAMA, 1, 250) KET
-         FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID
+         FROM MOB_TBS_NOTA n JOIN MOB_TBS_DIVISI p ON p.ID=n.DIVISI_ID
          WHERE n.TGL_BAYAR BETWEEN :dari AND :sampai",
     ),
 ];

@@ -6,13 +6,14 @@ export interface Aturan {
   /** roundingKg 1–100000 */ pembulatan: number;
   /** tolerancePct 0–100, hanya label */ toleransi: number;
 }
-export interface Petani { id: number; kode: string; nama: string; no_hp: string | null; aktif: boolean }
+export interface Divisi { id: number; kode: string; nama: string; no_hp: string | null; aktif: boolean }
+export interface Kendaraan { id: number; no_polisi: string; driver: string | null; aktif: boolean }
 export interface BarisGrading {
   kategori: number; nama: string; janjang: number; persen: number; denda_kg: number;
   allowed?: number; excess?: number; lebih_toleransi?: boolean;
 }
 export interface Nota {
-  id: number; nomor: string; petani_id: number; petani_kode: string; petani_nama: string; kebun: string; disivi: string | null;
+  id: number; nomor: string; divisi_id: number; divisi_kode: string; divisi_nama: string; kebun: string; disivi: string | null;
   tanggal: string; jam: string | null; driver: string | null; no_kendaraan: string | null; sampel: number; janjang_tiket: number | null;
   tbs_kg: number; potongan_kg: number; netto_kg: number; harga: number; total: number; tgl_bayar: string | null;
   bayar_user: string | null; dibuat_user: string | null; grading?: BarisGrading[];

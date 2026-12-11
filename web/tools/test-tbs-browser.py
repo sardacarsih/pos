@@ -22,7 +22,8 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
     aksi = []
     aturan_aktif = [dict(kategori=k, nama=n, ambang=a, faktor=f, pembulatan=10, toleransi=a)
                     for k, n, a, f in aturan]
-    petani = [dict(id=1, kode="KKL-01", nama="Petani A", no_hp=None, aktif=True)]
+    divisi = [dict(id=1, kode="KKL-01", nama="Divisi A", no_hp=None, aktif=True)]
+    kendaraan = [dict(id=1, no_polisi="KH 8954 SD", driver="DIKI", aktif=True)]
     nota = None
     target_sampel = 125
 
@@ -40,19 +41,24 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
                 target_sampel = req.post_data_json["target_sampel"]
                 aksi.append("aturan")
             route.fulfill(json=dict(aturan=aturan_aktif, target_sampel=target_sampel))
-        elif path.startswith("/admin/tbs/petani"):
+        elif path.startswith("/admin/tbs/divisi"):
             if req.method == "POST":
-                petani.append(dict(id=2, **req.post_data_json))
-                aksi.append("tambah petani")
+                divisi.append(dict(id=2, **req.post_data_json))
+                aksi.append("tambah divisi")
             elif req.method == "PUT":
-                petani[1].update(req.post_data_json)
-                aksi.append("ubah petani")
-            route.fulfill(json=dict(petani=petani))
+                divisi[1].update(req.post_data_json)
+                aksi.append("ubah divisi")
+            route.fulfill(json=dict(divisi=divisi))
+        elif path.startswith("/admin/tbs/kendaraan"):
+            if req.method == "POST":
+                kendaraan.append(dict(id=2, **req.post_data_json))
+                aksi.append("tambah kendaraan")
+            route.fulfill(json=dict(kendaraan=kendaraan))
         elif path == "/admin/tbs/nota" and req.method == "POST":
             body = req.post_data_json
             kiriman.append(body)
             if uji_keyboard:
-                nota = dict(body, id=1, nomor="TBS-000001", petani_nama="Petani A", netto_kg=2100,
+                nota = dict(body, id=1, nomor="TBS-000001", divisi_nama="Divisi A", divisi_kode="KKL-01", netto_kg=2100,
                             potongan_kg=40, total=6615000, tgl_bayar=None,
                             grading=[dict(j, nama=next(n for k, n, *_ in aturan if k == j["kategori"]),
                                           persen=0, denda_kg=0) for j in body["janjang"]])
@@ -100,18 +106,18 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         expect(input_nota).to_be_enabled()
         input_nota.press("Enter")
         form = page.get_by_role("form", name="Input nota")
-        expect(form.get_by_label("Petani")).to_be_focused()
+        expect(form.get_by_label("Divisi")).to_be_focused()
         form.get_by_role("button", name="Simpan").click()
-        expect(page.get_by_role("alert")).to_have_text("Petani wajib diisi.")
-        expect(form.get_by_label("Petani")).to_be_focused()
-        form.get_by_label("Petani").select_option("1")
-        form.get_by_label("Petani").press("Control+Enter")
+        expect(page.get_by_role("alert")).to_have_text("Divisi wajib diisi.")
+        expect(form.get_by_label("Divisi")).to_be_focused()
+        form.get_by_label("Divisi").select_option("1")
+        form.get_by_label("Divisi").press("Control+Enter")
         expect(page.get_by_role("alert")).to_have_text("Jam timbang wajib diisi.")
         expect(form.get_by_label("Jam timbang")).to_be_focused()
         assert not kiriman
         form.get_by_label("Jam timbang").fill("11:05")
-        form.get_by_label("Nama driver").fill("DIKI")
-        form.get_by_label("No. kendaraan").fill("KH 8954 SD")
+        form.get_by_label("No. kendaraan").select_option("KH 8954 SD")
+        expect(form.get_by_label("Nama driver")).to_have_value("DIKI")
         expect(form.get_by_label("Target sampel (janjang)")).to_have_count(0)
         expect(form.locator("caption")).to_contain_text("target 125 janjang")
         form.get_by_label("Janjang tiket timbang").fill("125")
@@ -148,6 +154,7 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         else:
             expect(page.get_by_role("alert")).to_contain_text("berhenti di sini")
         body = kiriman[0]
+        assert (body["divisi_id"], body["no_kendaraan"], body["driver"]) == (1, "KH 8954 SD", "DIKI"), body
         assert (body["sampel"], body["janjang_tiket"], body["tbs_kg"], body["harga"]) == (125, 125, 2140, 3150), body
         assert {j["kategori"]: j["janjang"] for j in body["janjang"] if j["janjang"]} == {2: 6, 4: 8, 7: 8}, body
         browser.close()
@@ -182,11 +189,11 @@ def uji_alur_keyboard(page, aksi):
     expect(ubah).to_be_focused()
     key("Enter")
     formulir = page.get_by_role("form", name="Ubah nota")
-    expect(formulir.get_by_label("Petani")).to_be_focused()
+    expect(formulir.get_by_label("Divisi")).to_be_focused()
     key("Escape")
     expect(ubah).to_be_focused()
     key("Enter")
-    expect(formulir.get_by_label("Petani")).to_be_focused()
+    expect(formulir.get_by_label("Divisi")).to_be_focused()
     formulir.get_by_label("Harga TBS (Rp/kg)").fill("")
     key("Control+Enter")
     expect(formulir.get_by_label("Harga TBS (Rp/kg)")).to_be_focused()
@@ -202,7 +209,8 @@ def uji_alur_keyboard(page, aksi):
 
     nota = page.get_by_role("tab", name="Nota TBS")
     bayar = page.get_by_role("tab", name="Pembayaran KAS")
-    petani = page.get_by_role("tab", name="Petani", exact=True)
+    divisi = page.get_by_role("tab", name="Divisi", exact=True)
+    kendaraan = page.get_by_role("tab", name="Kendaraan", exact=True)
     aturan = page.get_by_role("tab", name="Aturan grading")
     nota.press("End")
     expect(aturan).to_be_focused()
@@ -235,12 +243,12 @@ def uji_alur_keyboard(page, aksi):
     expect(tampilkan).to_be_focused()
 
     bayar.press("ArrowRight")
-    expect(petani).to_be_focused()
+    expect(divisi).to_be_focused()
     key("Tab")
-    tambah = page.get_by_role("button", name="Tambah petani")
+    tambah = page.get_by_role("button", name="Tambah divisi")
     expect(tambah).to_be_focused()
     key("Space")
-    kode = page.get_by_label("Kode / disivi")
+    kode = page.get_by_label("Kode divisi")
     expect(kode).to_be_focused()
     key("Escape")
     expect(tambah).to_be_focused()
@@ -249,19 +257,30 @@ def uji_alur_keyboard(page, aksi):
     key("Tab")
     nama = page.get_by_label("Nama", exact=True)
     expect(nama).to_be_focused()
-    page.keyboard.type("Petani B")
+    page.keyboard.type("Divisi B")
     key("Control+Enter")
     expect(tambah).to_be_focused()
-    edit_petani = page.get_by_role("button", name="Ubah petani Petani B")
-    edit_petani.press("Enter")
+    page.get_by_role("button", name="Ubah divisi Divisi B").press("Enter")
     expect(kode).to_be_focused()
     key("Tab")
     key("End")
     page.keyboard.type(" Baru")
     key("Meta+Enter")
-    expect(page.get_by_role("button", name="Ubah petani Petani B Baru")).to_be_focused()
+    expect(page.get_by_role("button", name="Ubah divisi Divisi B Baru")).to_be_focused()
 
-    petani.press("ArrowRight")
+    divisi.press("ArrowRight")
+    expect(kendaraan).to_be_focused()
+    key("Tab")
+    tambah_k = page.get_by_role("button", name="Tambah kendaraan")
+    expect(tambah_k).to_be_focused()
+    key("Enter")
+    expect(page.get_by_label("No. polisi")).to_be_focused()
+    page.keyboard.type("DA 1234 XY")
+    key("Control+Enter")
+    expect(tambah_k).to_be_focused()
+    expect(page.get_by_role("button", name="Ubah kendaraan DA 1234 XY")).to_be_visible()
+
+    kendaraan.press("ArrowRight")
     expect(aturan).to_be_focused()
     faktor = page.get_by_label("Faktor netto ABNORMAL")
     faktor.press("ArrowUp")
@@ -291,7 +310,7 @@ def uji_alur_keyboard(page, aksi):
     page.once("dialog", lambda box: box.accept())
     page.get_by_role("button", name="Hapus nota TBS-000001").press("Enter")
     expect(page.get_by_role("tabpanel", name="Nota TBS").get_by_role("button", name="Tampilkan")).to_be_focused()
-    assert aksi == ["ubah nota", "bayar", "batal bayar", "tambah petani", "ubah petani", "aturan", "hapus nota"], aksi
+    assert aksi == ["ubah nota", "bayar", "batal bayar", "tambah divisi", "ubah divisi", "tambah kendaraan", "aturan", "hapus nota"], aksi
 
 
 def main(url):

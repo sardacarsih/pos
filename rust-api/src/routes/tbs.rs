@@ -28,21 +28,38 @@ async fn jalankan(
     Ok(Json(hasil))
 }
 
-pub async fn petani(State(s): State<AppState>, a: Auth) -> AppResult<Json<Value>> {
-    jalankan(s, a, |c, _| tbs::daftar_petani(c)).await
+pub async fn divisi(State(s): State<AppState>, a: Auth) -> AppResult<Json<Value>> {
+    jalankan(s, a, |c, _| tbs::daftar_divisi(c)).await
 }
 
-pub async fn petani_buat(State(s): State<AppState>, a: Auth, Json(req): Json<tbs::PetaniReq>) -> AppResult<Json<Value>> {
-    jalankan(s, a, move |c, _| tbs::simpan_petani(c, None, &req)).await
+pub async fn divisi_buat(State(s): State<AppState>, a: Auth, Json(req): Json<tbs::DivisiReq>) -> AppResult<Json<Value>> {
+    jalankan(s, a, move |c, _| tbs::simpan_divisi(c, None, &req)).await
 }
 
-pub async fn petani_ubah(
+pub async fn divisi_ubah(
     State(s): State<AppState>,
     a: Auth,
     Path(id): Path<i64>,
-    Json(req): Json<tbs::PetaniReq>,
+    Json(req): Json<tbs::DivisiReq>,
 ) -> AppResult<Json<Value>> {
-    jalankan(s, a, move |c, _| tbs::simpan_petani(c, Some(id), &req)).await
+    jalankan(s, a, move |c, _| tbs::simpan_divisi(c, Some(id), &req)).await
+}
+
+pub async fn kendaraan(State(s): State<AppState>, a: Auth) -> AppResult<Json<Value>> {
+    jalankan(s, a, |c, _| tbs::daftar_kendaraan(c)).await
+}
+
+pub async fn kendaraan_buat(State(s): State<AppState>, a: Auth, Json(req): Json<tbs::KendaraanReq>) -> AppResult<Json<Value>> {
+    jalankan(s, a, move |c, _| tbs::simpan_kendaraan(c, None, &req)).await
+}
+
+pub async fn kendaraan_ubah(
+    State(s): State<AppState>,
+    a: Auth,
+    Path(id): Path<i64>,
+    Json(req): Json<tbs::KendaraanReq>,
+) -> AppResult<Json<Value>> {
+    jalankan(s, a, move |c, _| tbs::simpan_kendaraan(c, Some(id), &req)).await
 }
 
 pub async fn aturan(State(s): State<AppState>, a: Auth) -> AppResult<Json<Value>> {

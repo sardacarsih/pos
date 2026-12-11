@@ -1,6 +1,6 @@
 # Panduan Operasional TBS Swadaya (Web Admin)
 
-Panduan ini untuk petugas koperasi yang mencatat pembelian TBS (tandan buah segar) dari petani swadaya. Alurnya: siapkan aturan grading dan data petani, input nota timbang dan grading, lalu bayar petani dari kas TBS.
+Panduan ini untuk petugas koperasi yang mencatat pembelian TBS (tandan buah segar) dari petani swadaya. Alurnya: siapkan aturan grading, data divisi dan kendaraan, input nota timbang dan grading, lalu bayar divisi dari kas TBS.
 
 > Semua gambar di panduan ini adalah tangkapan layar uji tanggal **11/12/2026**. Datanya diambil dari laporan grading PKS (`grading.xlsx`, unit DT 20 FKK, kebun FAJAR BALAI MANDIRI). Nota uji itu sudah dibatalkan dan dihapus setelah pengujian. Hasil uji di server produksi (admin.kopkarksk.com) ada di bagian [Hasil uji produksi](#hasil-uji-produksi-11122026).
 
@@ -23,10 +23,10 @@ Sebelum membayar nota pertama, catat uang modal yang diserahkan ke kas TBS lewat
 |---|---|---|---|
 | 0 | Siapkan akun kas TBS dan catat modal kas (sekali) | **Kas & Bank** → Akun / Catat Mutasi | Admin |
 | 1 | Periksa aturan grading (sekali, atau saat aturan POM berubah) | TBS Swadaya → **Aturan grading** | Admin |
-| 2 | Daftarkan petani baru (sekali per petani) | TBS Swadaya → **Petani** | Admin |
+| 2 | Daftarkan divisi dan kendaraan (sekali per divisi/kendaraan) | TBS Swadaya → **Divisi**, **Kendaraan** | Admin |
 | 3 | Input nota timbang dan grading tiap truk masuk | TBS Swadaya → **Nota TBS** | Admin |
 | 4 | Periksa dan cetak nota | Nota TBS → ikon cetak | Admin |
-| 5 | Bayar petani dari kas TBS | TBS Swadaya → **Pembayaran KAS** | Admin/kasir |
+| 5 | Bayar divisi dari kas TBS | TBS Swadaya → **Pembayaran KAS** | Admin/kasir |
 | 6 | Cocokkan buku kas | **Kas & Bank** → Buku Kas / Bank | Admin |
 
 Buka menu lewat sidebar: **Anggota & keuangan → TBS Swadaya**.
@@ -61,17 +61,21 @@ Rumus ini sama dengan rumus di Excel laporan grading PKS.
 
 Perubahan aturan hanya berlaku untuk nota yang **disimpan sesudahnya**. Nota lama tidak ikut berubah. Simpan dengan **Simpan aturan** (atau Ctrl + Enter).
 
-## 2. Mendaftarkan petani
+## 2. Mendaftarkan divisi dan kendaraan
 
-![Form tambah petani](img/tbs/02-petani-tambah.png)
+> Tangkapan layar di bagian ini masih memakai nama lama (**Petani**, isian **Kode / disivi**). Isinya sama; kini tab bernama **Divisi** dan isian **Kode divisi**.
 
-1. Buka tab **Petani** → klik **Tambah petani**.
-2. Isi **Kode / disivi**, misalnya `FBM`, dan **Nama**, misalnya `FAJAR BALAI MANDIRI`. No. HP boleh kosong.
+![Form tambah divisi](img/tbs/02-petani-tambah.png)
+
+1. Buka tab **Divisi** → klik **Tambah divisi**.
+2. Isi **Kode divisi**, misalnya `FBM`, dan **Nama**, misalnya `FAJAR BALAI MANDIRI`. No. HP boleh kosong.
 3. Biarkan **Aktif** tercentang, lalu klik **Simpan**.
 
-![Daftar petani](img/tbs/03-petani-daftar.png)
+![Daftar divisi](img/tbs/03-petani-daftar.png)
 
-Petani nonaktif tidak muncul di pilihan saat input nota. Untuk mengubah data petani, klik ikon pensil di barisnya.
+Lalu buka tab **Kendaraan** → klik **Tambah kendaraan**. Isi **No. polisi**, misalnya `DT 20 FKK`, dan **Driver default** (boleh kosong), lalu **Simpan**. No. polisi disimpan dalam huruf besar dan tidak boleh dobel.
+
+Divisi dan kendaraan nonaktif tidak muncul di pilihan saat input nota. Untuk mengubah data, klik ikon pensil di barisnya. Nota lama tidak ikut berubah: kode divisi dan no. kendaraan disalin ke nota saat nota disimpan.
 
 ## 3. Input nota timbang dan grading
 
@@ -79,11 +83,12 @@ Buka tab **Nota TBS** → klik **Input nota**, lalu isi data dari tiket timbang 
 
 | Kolom | Isi | Contoh uji |
 |---|---|---|
-| Petani | pilih dari daftar | FBM — FAJAR BALAI MANDIRI |
-| Kebun / Disivi | sesuai tiket | FAJAR BALAI MANDIRI / FBM |
+| Divisi | pilih dari daftar; kolom DISIVI di nota diisi otomatis dari kode divisi | FBM — FAJAR BALAI MANDIRI |
+| Kebun | sesuai tiket | FAJAR BALAI MANDIRI |
 | Tanggal | tanggal timbang (tidak boleh melewati hari ini) | 11/12/2026 |
 | Jam timbang | jam masuk | 16:38 |
-| Nama driver / No. kendaraan | sesuai tiket | DRIVER FBM / DT 20 FKK |
+| No. kendaraan | pilih dari daftar kendaraan | DT 20 FKK |
+| Nama driver | terisi dari driver default kendaraan; ubah jika berbeda di tiket | DRIVER FBM |
 | Janjang tiket timbang | jumlah janjang di tiket | 125 |
 | Total TBS (kg) | berat netto tiket timbang | 6000 |
 | Harga TBS (Rp/kg) | harga hari itu | 3200 |
@@ -116,7 +121,7 @@ Setelah disimpan, nota tampil dalam format **NOTA TIMBANG & FFB GRADING**. Klik 
 
 Selama belum dibayar, nota bisa diubah (ikon pensil) atau dihapus (ikon tempat sampah).
 
-## 5. Pembayaran ke petani
+## 5. Pembayaran ke divisi
 
 ![Pembayaran - daftar belum dibayar](img/tbs/08-pembayaran-belum.png)
 
