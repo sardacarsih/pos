@@ -145,11 +145,8 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         form.get_by_label("Janjang OVER RIPE").fill("8")
         form.get_by_label("Janjang ABNORMAL").fill("8")
 
-        form.get_by_label("Janjang ABNORMAL").press("Control+Enter")
-        expect(page.get_by_role("alert")).to_have_text("Janjang UN RIPE wajib diisi.")
-        assert not kiriman
-        for nama in ("UN RIPE", "EMPTY BUNCH", "ROTTEN", "LONG STALK"):
-            form.get_by_label("Janjang " + nama, exact=True).fill("0")
+        # UN RIPE, EMPTY BUNCH, ROTTEN, LONG STALK dibiarkan kosong: dihitung 0.
+        expect(form.get_by_label("Janjang UN RIPE", exact=True)).to_have_attribute("placeholder", "0")
 
         baris = form.locator("table tbody tr")
         expect(baris).to_have_count(8)
@@ -174,7 +171,7 @@ def uji_nota(url, aturan, harapan_denda, harapan_ringkas, uji_keyboard=False):
         body = kiriman[0]
         assert (body["divisi_id"], body["no_kendaraan"], body["driver"], body["no_spb"]) == (1, "kh 8954 sd", "DIKI", "SPB-001"), body
         assert (body["sampel"], body["janjang_tiket"], body["tbs_kg"], body["harga"]) == (125, 125, 2140, 3150), body
-        assert {j["kategori"]: j["janjang"] for j in body["janjang"] if j["janjang"]} == {2: 6, 4: 8, 7: 8}, body
+        assert {j["kategori"]: j["janjang"] for j in body["janjang"]} == {1: 0, 2: 6, 4: 8, 5: 0, 6: 0, 7: 8, 8: 0}, body
         browser.close()
 
 

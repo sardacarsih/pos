@@ -483,9 +483,7 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
             pesan: format!("Target sampel yang berlaku adalah {sampel} janjang. Periksa kembali pratinjau nota."),
         });
     }
-    if let Some(a) = pengaturan.aturan.iter().find(|a| a.kategori != RIPE && !jj.iter().any(|(k, _)| *k == a.kategori)) {
-        return Err(AppError::validation(format!("Janjang {} wajib diisi", a.nama)));
-    }
+    // Kategori yang tidak dikirim (dikosongkan di form) dihitung 0 oleh `hitung`.
     let h = hitung(&pengaturan.aturan, sampel, p.janjang_tiket, p.tbs_kg, p.harga, &jj)?;
     let id = match id {
         Some(id) => {
@@ -641,6 +639,8 @@ mod tests {
         let d: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.persen10, b.denda_kg)).collect();
         assert_eq!(d[1..4], [(6, 48, 20), (103, 824, 0), (8, 64, 10)]);
         assert_eq!(d[6], (8, 64, 0));
+        // Kategori yang tidak dikirim (kosong di form) = 0 janjang.
+        assert_eq!([d[0], d[4], d[5], d[7]], [(0, 0, 0); 4]);
         assert_eq!((h.potongan_kg, h.netto_kg, h.total), (30, 2110, 6_646_500));
         // Default KSK spesifikasi: abnormal (6,4 − 5)% × 50% × 2140 = 14,98 -> 10 kg, jadi beda 10 kg dari nota.
         let k = hitung(&ksk(), 125, 125, 2140, 3150, &jj).unwrap();

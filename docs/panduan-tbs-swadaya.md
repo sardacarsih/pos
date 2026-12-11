@@ -94,13 +94,9 @@ Buka tab **Nota TBS** → klik **Input nota**, lalu isi data dari tiket timbang 
 | Janjang tiket timbang | jumlah janjang di tiket | 125 |
 | Total TBS (kg) | berat netto tiket timbang | 6000 |
 | Harga TBS (Rp/kg) | harga hari itu | 3200 |
-| Janjang per kategori | dari lembar grading; **isi 0 jika tidak ada** | lihat tabel di bawah |
+| Janjang per kategori | dari lembar grading; **kosongkan bila tidak ada** (dihitung 0) | lihat tabel di bawah |
 
-**Semua kategori wajib diisi**, termasuk yang nilainya 0. Jika ada yang terlewat, nota tidak tersimpan dan muncul pesan seperti ini:
-
-![Validasi janjang wajib diisi](img/tbs/04-validasi-janjang.png)
-
-Setelah semua janjang diisi, tabel grading menghitung persen dan denda secara langsung. Baris di bawah tabel menampilkan potongan, netto, dan total:
+Setelah janjang diisi, tabel grading menghitung persen dan denda secara langsung. Baris di bawah tabel menampilkan potongan, netto, dan total:
 
 ![Input nota dengan pratinjau grading](img/tbs/05-input-nota-pratinjau.png)
 
