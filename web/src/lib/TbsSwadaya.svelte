@@ -11,7 +11,7 @@
   import { api, ApiError, query } from './api';
   import { rpBeli } from './pembelian';
   import NotaTbs from './NotaTbs.svelte';
-  import { angka, hitungGrading, RIPE, type Aturan, type Nota, type Petani } from './tbs';
+  import { angka, hitungGrading, RIPE, type Aturan, type Divisi, type Kendaraan, type Nota } from './tbs';
   import type { User } from './types';
   import './pembelian.css';
 
@@ -21,7 +21,8 @@
   const tabs = [
     { id: 'nota', label: 'Nota TBS' },
     { id: 'bayar', label: 'Pembayaran KAS' },
-    { id: 'petani', label: 'Petani' },
+    { id: 'divisi', label: 'Divisi' },
+    { id: 'kendaraan', label: 'Kendaraan' },
     { id: 'aturan', label: 'Aturan grading' },
   ] as const;
   type Tab = (typeof tabs)[number]['id'];
@@ -50,7 +51,8 @@
   }
 
   onDestroy(() => clearTimeout(timerToast));
-  let petani: Petani[] = [];
+  let divisi: Divisi[] = [];
+  let kendaraan: Kendaraan[] = [];
   let aturan: Aturan[] = [];
   let targetSampel: number;
   let targetSampelEdit: number | undefined;
@@ -58,13 +60,14 @@
   let aturanEdit: Aturan[] = [];
   const kunciAturan = ['ambang', 'faktor', 'pembulatan', 'toleransi'] as const;
   $: aturanBerubah = targetSampelEdit !== targetSampel || aturanEdit.some((a, i) => kunciAturan.some(k => a[k] !== aturan[i]?.[k]));
-  $: petaniAktif = petani.filter(p => p.aktif);
+  $: divisiAktif = divisi.filter(p => p.aktif);
+  $: kendaraanAktif = kendaraan.filter(k => k.aktif);
 
-  let notaBaru: HTMLButtonElement, petaniBaru: HTMLButtonElement;
+  let notaBaru: HTMLButtonElement, divisiBaru: HTMLButtonElement, kendaraanBaru: HTMLButtonElement;
   let filterNota: HTMLButtonElement, filterBayar: HTMLButtonElement;
-  let pilihanPetani: HTMLSelectElement, kodePetani: HTMLInputElement, pilihanKas: HTMLSelectElement;
+  let pilihanDivisi: HTMLSelectElement, kodeDivisi: HTMLInputElement, noPolisi: HTMLInputElement, pilihanKas: HTMLSelectElement;
   let tanggalBayar: HTMLInputElement;
-  let pembukaNota: HTMLElement, pembukaPetani: HTMLElement, pembukaCetak: HTMLElement;
+  let pembukaNota: HTMLElement, pembukaDivisi: HTMLElement, pembukaKendaraan: HTMLElement, pembukaCetak: HTMLElement;
 
   function kembalikanFokus(panel: Tab, asal?: HTMLElement, cadangan?: HTMLElement) {
     if (tab !== panel || lihat) return;
@@ -138,16 +141,17 @@
   }
 
   async function muatMaster() {
-    petani = (await api<{ petani: Petani[] }>('/admin/tbs/petani', opsi())).petani;
+    divisi = (await api<{ divisi: Divisi[] }>('/admin/tbs/divisi', opsi())).divisi;
+    kendaraan = (await api<{ kendaraan: Kendaraan[] }>('/admin/tbs/kendaraan', opsi())).kendaraan;
     await muatAturan(false);
     akunKas = (await api<{ akun: AkunKas[] }>('/kas/akun', opsi())).akun.filter(a => a.jenis === 'KAS' && a.aktif);
     if (akunTbs && !akunKas.some(a => a.id === akunTbs)) akunTbs = '';
   }
 
   // ---------- Nota ----------
-  let dari = awalBulan(), sampai = hariIni(), filterPetani: number | '' = '', filterStatus = '';
+  let dari = awalBulan(), sampai = hariIni(), filterDivisi: number | '' = '', filterStatus = '';
   let daftar: Nota[] = [];
-  type Form = { id?: number; petani_id: number | ''; kebun: string; disivi: string; tanggal: string; jam: string; driver: string;
+  type Form = { id?: number; divisi_id: number | ''; kebun: string; tanggal: string; jam: string; driver: string;
     no_kendaraan: string; sampelNota?: number; janjang_tiket: number | undefined; tbs_kg: number | undefined; harga: number | undefined; janjang: Record<number, number> };
   let form: Form | null = null;
   let kunci = crypto.randomUUID();
@@ -186,41 +190,41 @@
   $: pratinjau = form ? hitungGrading(aturan, targetNota, form.janjang_tiket ?? 0, form.tbs_kg ?? 0, form.harga ?? 0, form.janjang) : null;
 
   async function muatNota() {
-    daftar = (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai, petani: filterPetani, status: filterStatus }), opsi())).nota;
+    daftar = (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai, divisi: filterDivisi, status: filterStatus }), opsi())).nota;
   }
 
   async function baru(event: MouseEvent) {
     pembukaNota = event.currentTarget as HTMLElement;
-    form = { petani_id: '', kebun: KEBUN, disivi: '', tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '',
+    form = { divisi_id: '', kebun: KEBUN, tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '',
       janjang_tiket: undefined, tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
     kunci = crypto.randomUUID();
     await tick();
-    pilihanPetani.focus();
+    pilihanDivisi.focus();
   }
 
   async function ubah(n: Nota, event: MouseEvent) {
     const asal = event.currentTarget as HTMLElement;
     await jalan(async () => {
       const d = await api<Nota>(`/admin/tbs/nota/${n.id}`, opsi());
-      form = { id: d.id, petani_id: d.petani_id, kebun: d.kebun, disivi: d.disivi ?? '', tanggal: d.tanggal, jam: d.jam ?? '',
+      form = { id: d.id, divisi_id: d.divisi_id, kebun: d.kebun, tanggal: d.tanggal, jam: d.jam ?? '',
         driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', sampelNota: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
         janjang_tiket: d.janjang_tiket ?? undefined, janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
       pembukaNota = asal;
     });
-    if (!toast?.galat && tab === 'nota' && form?.id === n.id) pilihanPetani.focus();
+    if (!toast?.galat && tab === 'nota' && form?.id === n.id) pilihanDivisi.focus();
   }
 
-  function pilihPetani() {
-    const p = petani.find(x => x.id === form?.petani_id);
-    if (form && p && !form.disivi) form.disivi = p.kode;
+  function pilihKendaraan() {
+    const k = kendaraan.find(x => x.no_polisi === form?.no_kendaraan);
+    if (form && k?.driver) form.driver = k.driver;
   }
 
   function simpan() {
     const f = form;
     if (!f) return;
     if (pratinjau?.galat) { beriTahu(pratinjau.galat, true); return; }
-    const body = { petani_id: f.petani_id, kebun: f.kebun, disivi: f.disivi.trim(), tanggal: f.tanggal, jam: f.jam,
-      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan.trim(), sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
+    const body = { divisi_id: f.divisi_id, kebun: f.kebun, tanggal: f.tanggal, jam: f.jam,
+      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan, sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
       janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: f.janjang[a.kategori] })) };
     void jalan(async () => {
       let id = f.id;
@@ -245,7 +249,7 @@
   }
 
   function hapus(n: Nota) {
-    if (!confirm(`Hapus nota ${n.nomor} (${n.petani_nama})?`)) return;
+    if (!confirm(`Hapus nota ${n.nomor} (${n.divisi_nama})?`)) return;
     void jalan(async () => { await api(`/admin/tbs/nota/${n.id}`, opsi({ method: 'DELETE' })); beriTahu('Nota dihapus.'); await muatNota(); await muatBayar(); }, filterNota);
   }
 
@@ -279,7 +283,7 @@
   function bayar(n: Nota) {
     if (!akunTbs) { beriTahu('Pilih akun kas TBS.', true); pilihanKas.focus(); return; }
     if (!validasiKolom(tanggalBayar)) return;
-    if (!confirm(`Bayar tunai ${rpBeli(n.total)} ke ${n.petani_nama} (${n.nomor}) tanggal ${tglBayar} dari ${namaAkunTbs}?`)) return;
+    if (!confirm(`Bayar tunai ${rpBeli(n.total)} ke ${n.divisi_nama} (${n.nomor}) tanggal ${tglBayar} dari ${namaAkunTbs}?`)) return;
     void jalan(async () => {
       await api(`/admin/tbs/nota/${n.id}/bayar`, opsi({ method: 'POST', body: { tanggal: tglBayar, akun_id: akunTbs } }));
       beriTahu(`${n.nomor} dibayar dan diposting ke buku kas.`);
@@ -298,31 +302,57 @@
     }, filterBayar);
   }
 
-  // ---------- Petani ----------
-  type FormPetani = { id?: number; kode: string; nama: string; no_hp: string; aktif: boolean };
-  let fp: FormPetani | null = null;
-  async function bukaPetani(event: MouseEvent, petani?: Petani) {
-    pembukaPetani = event.currentTarget as HTMLElement;
-    fp = petani ? { id: petani.id, kode: petani.kode, nama: petani.nama, no_hp: petani.no_hp ?? '', aktif: petani.aktif }
+  // ---------- Divisi ----------
+  type FormDivisi = { id?: number; kode: string; nama: string; no_hp: string; aktif: boolean };
+  let fd: FormDivisi | null = null;
+  async function bukaDivisi(event: MouseEvent, d?: Divisi) {
+    pembukaDivisi = event.currentTarget as HTMLElement;
+    fd = d ? { id: d.id, kode: d.kode, nama: d.nama, no_hp: d.no_hp ?? '', aktif: d.aktif }
       : { kode: '', nama: '', no_hp: '', aktif: true };
     await tick();
-    kodePetani.focus();
+    kodeDivisi.focus();
   }
 
-  async function batalPetani() {
-    fp = null;
+  async function batalDivisi() {
+    fd = null;
     await tick();
-    kembalikanFokus('petani', pembukaPetani, petaniBaru);
+    kembalikanFokus('divisi', pembukaDivisi, divisiBaru);
   }
 
-  function simpanPetani() {
-    const f = fp;
+  function simpanDivisi() {
+    const f = fd;
     if (!f) return;
     void jalan(async () => {
-      await api(f.id ? `/admin/tbs/petani/${f.id}` : '/admin/tbs/petani',
+      await api(f.id ? `/admin/tbs/divisi/${f.id}` : '/admin/tbs/divisi',
         opsi({ method: f.id ? 'PUT' : 'POST', body: { kode: f.kode, nama: f.nama, no_hp: f.no_hp || null, aktif: f.aktif } }));
-      fp = null; beriTahu('Petani disimpan.'); await muatMaster();
-    }, pembukaPetani.isConnected ? pembukaPetani : petaniBaru);
+      fd = null; beriTahu('Divisi disimpan.'); await muatMaster();
+    }, pembukaDivisi.isConnected ? pembukaDivisi : divisiBaru);
+  }
+
+  // ---------- Kendaraan ----------
+  type FormKendaraan = { id?: number; no_polisi: string; driver: string; aktif: boolean };
+  let fk: FormKendaraan | null = null;
+  async function bukaKendaraan(event: MouseEvent, k?: Kendaraan) {
+    pembukaKendaraan = event.currentTarget as HTMLElement;
+    fk = k ? { id: k.id, no_polisi: k.no_polisi, driver: k.driver ?? '', aktif: k.aktif } : { no_polisi: '', driver: '', aktif: true };
+    await tick();
+    noPolisi.focus();
+  }
+
+  async function batalKendaraan() {
+    fk = null;
+    await tick();
+    kembalikanFokus('kendaraan', pembukaKendaraan, kendaraanBaru);
+  }
+
+  function simpanKendaraan() {
+    const f = fk;
+    if (!f) return;
+    void jalan(async () => {
+      await api(f.id ? `/admin/tbs/kendaraan/${f.id}` : '/admin/tbs/kendaraan',
+        opsi({ method: f.id ? 'PUT' : 'POST', body: { no_polisi: f.no_polisi, driver: f.driver.trim() || null, aktif: f.aktif } }));
+      fk = null; beriTahu('Kendaraan disimpan.'); await muatMaster();
+    }, pembukaKendaraan.isConnected ? pembukaKendaraan : kendaraanBaru);
   }
 
   let kolomTarget: HTMLInputElement;
@@ -371,21 +401,21 @@
   <div class="panel beli-panel" id="tbs-panel-nota" role="tabpanel" aria-labelledby="tbs-tab-nota" hidden={tab !== 'nota'}>
     <header class="beli-baris-judul">
       <h2>Nota timbang &amp; grading</h2>
-      <button class="primary tbs-ikon" type="button" disabled={sibuk || !targetSampel || !petaniAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
+      <button class="primary tbs-ikon" type="button" disabled={sibuk || !targetSampel || !divisiAktif.length || !kendaraanAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
     </header>
-    {#if !petaniAktif.length}<p class="tbs-muted">Tambahkan petani di tab Petani terlebih dahulu.</p>{/if}
+    {#if !divisiAktif.length || !kendaraanAktif.length}<p class="tbs-muted">Tambahkan divisi dan kendaraan di tab Divisi dan Kendaraan terlebih dahulu.</p>{/if}
 
     {#if form}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Menangani pintasan dari kontrol di dalam formulir.) -->
       <form novalidate class="beli-form kisi tbs-form" aria-label={form.id ? 'Ubah nota' : 'Input nota'} on:keydown={(event) => tombolForm(event, batalNota)} on:submit|preventDefault={(event) => kirim(event, simpan)}>
-        <label>Petani <select required bind:this={pilihanPetani} bind:value={form.petani_id} on:change={pilihPetani}>
-          <option value="">Pilih</option>{#each petaniAktif as p (p.id)}<option value={p.id}>{p.kode} — {p.nama}</option>{/each}</select></label>
+        <label>Divisi <select required bind:this={pilihanDivisi} bind:value={form.divisi_id}>
+          <option value="">Pilih</option>{#each divisiAktif as p (p.id)}<option value={p.id}>{p.kode} — {p.nama}</option>{/each}</select></label>
         <label>Kebun <input maxlength="100" required bind:value={form.kebun} /></label>
-        <label>Disivi <input maxlength="50" required bind:value={form.disivi} /></label>
         <label>Tanggal <input type="date" required max={hariIni()} bind:value={form.tanggal} /></label>
         <label>Jam timbang <input type="time" required bind:value={form.jam} /></label>
+        <label>No. kendaraan <select required bind:value={form.no_kendaraan} on:change={pilihKendaraan}>
+          <option value="">Pilih</option>{#each kendaraanAktif as k (k.id)}<option value={k.no_polisi}>{k.no_polisi}{k.driver ? ' — ' + k.driver : ''}</option>{/each}</select></label>
         <label>Nama driver <input maxlength="60" required bind:value={form.driver} /></label>
-        <label>No. kendaraan <input maxlength="20" required bind:value={form.no_kendaraan} /></label>
         <label>Janjang tiket timbang <input type="number" min="1" max="9999999" step="1" required bind:value={form.janjang_tiket} /></label>
         <label>Total TBS (kg) <input type="number" min="1" max="1000000000" step="1" required bind:value={form.tbs_kg} /></label>
         <label>Harga TBS (Rp/kg) <input type="number" min="1" max="100000000" step="1" required bind:value={form.harga} /></label>
@@ -421,16 +451,16 @@
     <form novalidate class="beli-filter tbs-filter" on:submit|preventDefault={(event) => kirim(event, () => jalan(muatNota))}>
       <label>Dari <input type="date" required bind:value={dari} /></label>
       <label>Sampai <input type="date" required min={dari} bind:value={sampai} /></label>
-      <label>Petani <select bind:value={filterPetani}><option value="">Semua</option>{#each petani as p (p.id)}<option value={p.id}>{p.nama}</option>{/each}</select></label>
+      <label>Divisi <select bind:value={filterDivisi}><option value="">Semua</option>{#each divisi as p (p.id)}<option value={p.id}>{p.nama}</option>{/each}</select></label>
       <label>Status <select bind:value={filterStatus}><option value="">Semua</option><option value="BELUM">Belum dibayar</option><option value="LUNAS">Sudah dibayar</option></select></label>
       <button class="primary" type="submit" disabled={sibuk} bind:this={filterNota}>Tampilkan</button>
     </form>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
     <div class="beli-gulir" role="region" aria-label="Daftar nota TBS" tabindex="0"><table class="beli-tabel" aria-busy={sibuk}>
-      <thead><tr><th>Nomor</th><th>Tanggal</th><th>Petani</th><th>Kendaraan</th><th class="beli-angka">TBS</th><th class="beli-angka">Potongan</th>
+      <thead><tr><th>Nomor</th><th>Tanggal</th><th>Divisi</th><th>Kendaraan</th><th class="beli-angka">TBS</th><th class="beli-angka">Potongan</th>
         <th class="beli-angka">Netto</th><th class="beli-angka">Total</th><th>Status</th><th></th></tr></thead>
       <tbody>{#each daftar as n (n.id)}
-        <tr><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.petani_nama}</td><td>{n.no_kendaraan ?? '—'}</td>
+        <tr><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.divisi_nama}</td><td>{n.no_kendaraan ?? '—'}</td>
           <td class="beli-angka">{angka(n.tbs_kg)}</td><td class="beli-angka">{angka(n.potongan_kg)}</td><td class="beli-angka">{angka(n.netto_kg)}</td>
           <td class="beli-angka">{rpBeli(n.total)}</td>
           <td>{#if n.tgl_bayar}<span class="beli-status">dibayar {n.tgl_bayar}</span>{:else}<span class="beli-status gagal">belum</span>{/if}</td>
@@ -447,7 +477,7 @@
 
   <!-- ===== Pembayaran KAS ===== -->
   <div class="panel beli-panel" id="tbs-panel-bayar" role="tabpanel" aria-labelledby="tbs-tab-bayar" hidden={tab !== 'bayar'}>
-    <h2 class="no-print">Pembayaran KAS ke petani</h2>
+    <h2 class="no-print">Pembayaran KAS ke divisi</h2>
     <p class="tbs-muted no-print">"Belum dibayar" menyaring menurut tanggal nota; "Sudah dibayar" menurut tanggal bayar. Pembayaran langsung dicatat sebagai kas keluar (sumber TBS) di akun kas TBS yang dipilih.</p>
     <form novalidate class="beli-filter tbs-filter no-print" on:submit|preventDefault={(event) => kirim(event, () => jalan(muatBayar))}>
       <label>Status <select bind:value={bStatus}><option value="BELUM">Belum dibayar</option><option value="LUNAS">Sudah dibayar</option></select></label>
@@ -463,10 +493,10 @@
       <h3 class="tbs-judul-cetak">DAFTAR {bayarFilter.status === 'LUNAS' ? 'PEMBAYARAN' : 'TAGIHAN'} TBS SWADAYA — {KEBUN}<br /><small>{bayarFilter.dari} s.d. {bayarFilter.sampai}</small></h3>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
       <div class="beli-gulir" role="region" aria-label="Daftar pembayaran TBS" tabindex="0"><table class="beli-tabel">
-        <thead><tr><th>No</th><th>Nomor</th><th>Tgl nota</th><th>Petani</th><th class="beli-angka">Netto (kg)</th><th class="beli-angka">Harga</th>
+        <thead><tr><th>No</th><th>Nomor</th><th>Tgl nota</th><th>Divisi</th><th class="beli-angka">Netto (kg)</th><th class="beli-angka">Harga</th>
           <th class="beli-angka">Total</th><th>{bayarFilter.status === 'LUNAS' ? 'Tgl bayar' : 'Tanda tangan'}</th><th class="no-print"></th></tr></thead>
         <tbody>{#each bayarDaftar as n, i (n.id)}
-          <tr><td>{i + 1}</td><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.petani_nama}</td><td class="beli-angka">{angka(n.netto_kg)}</td>
+          <tr><td>{i + 1}</td><th scope="row">{n.nomor}</th><td>{n.tanggal}</td><td>{n.divisi_nama}</td><td class="beli-angka">{angka(n.netto_kg)}</td>
             <td class="beli-angka">{rpBeli(n.harga)}</td><td class="beli-angka">{rpBeli(n.total)}</td>
             <td>{n.tgl_bayar ?? ''}{#if n.bayar_user}<small> · {n.bayar_user}</small>{/if}</td>
             <td class="no-print">{#if n.tgl_bayar}<IconButton icon={Undo2} danger label={'Batal bayar ' + n.nomor} hint="Batal bayar" disabled={sibuk} on:click={() => batalBayar(n)} />
@@ -478,33 +508,62 @@
     </div>
   </div>
 
-  <!-- ===== Petani ===== -->
-  <div class="panel beli-panel" id="tbs-panel-petani" role="tabpanel" aria-labelledby="tbs-tab-petani" hidden={tab !== 'petani'}>
+  <!-- ===== Divisi ===== -->
+  <div class="panel beli-panel" id="tbs-panel-divisi" role="tabpanel" aria-labelledby="tbs-tab-divisi" hidden={tab !== 'divisi'}>
     <header class="beli-baris-judul">
-      <h2>Petani swadaya</h2>
-      <button class="primary tbs-ikon" type="button" disabled={sibuk} bind:this={petaniBaru} on:click={(event) => bukaPetani(event)}><Plus size={18} aria-hidden="true" />Tambah petani</button>
+      <h2>Divisi</h2>
+      <button class="primary tbs-ikon" type="button" disabled={sibuk} bind:this={divisiBaru} on:click={(event) => bukaDivisi(event)}><Plus size={18} aria-hidden="true" />Tambah divisi</button>
     </header>
-    {#if fp}
+    {#if fd}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Menangani pintasan dari kontrol di dalam formulir.) -->
-      <form novalidate class="beli-form kisi tbs-form" aria-label={fp.id ? 'Ubah petani' : 'Tambah petani'} on:keydown={(event) => tombolForm(event, batalPetani)} on:submit|preventDefault={(event) => kirim(event, simpanPetani)}>
-        <label>Kode / disivi <input maxlength="20" required bind:this={kodePetani} bind:value={fp.kode} /></label>
-        <label>Nama <input maxlength="100" required bind:value={fp.nama} /></label>
-        <label>No. HP <input maxlength="30" bind:value={fp.no_hp} /></label>
-        <label class="check"><input type="checkbox" bind:checked={fp.aktif} /> Aktif</label>
+      <form novalidate class="beli-form kisi tbs-form" aria-label={fd.id ? 'Ubah divisi' : 'Tambah divisi'} on:keydown={(event) => tombolForm(event, batalDivisi)} on:submit|preventDefault={(event) => kirim(event, simpanDivisi)}>
+        <label>Kode divisi <input maxlength="20" required bind:this={kodeDivisi} bind:value={fd.kode} /></label>
+        <label>Nama <input maxlength="100" required bind:value={fd.nama} /></label>
+        <label>No. HP <input maxlength="30" bind:value={fd.no_hp} /></label>
+        <label class="check"><input type="checkbox" bind:checked={fd.aktif} /> Aktif</label>
         <div class="tbs-wide tbs-aksi">
           <button class="primary" type="submit" disabled={sibuk} aria-keyshortcuts="Control+Enter Meta+Enter">Simpan</button>
-          <button class="secondary" type="button" disabled={sibuk} on:click={batalPetani}>Batal</button>
+          <button class="secondary" type="button" disabled={sibuk} on:click={batalDivisi}>Batal</button>
           <small class="tbs-muted">Ctrl/⌘ + Enter untuk simpan · Esc untuk batal</small>
         </div>
       </form>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
-    <div class="beli-gulir" role="region" aria-label="Daftar petani" tabindex="0"><table class="beli-tabel">
+    <div class="beli-gulir" role="region" aria-label="Daftar divisi" tabindex="0"><table class="beli-tabel">
       <thead><tr><th>Kode</th><th>Nama</th><th>No. HP</th><th></th></tr></thead>
-      <tbody>{#each petani as p (p.id)}
+      <tbody>{#each divisi as p (p.id)}
         <tr><th scope="row">{p.kode}</th><td>{p.nama}{#if !p.aktif} <span class="beli-status gagal">nonaktif</span>{/if}</td><td>{p.no_hp ?? '—'}</td>
-          <td><IconButton icon={Pencil} label={'Ubah petani ' + p.nama} hint="Ubah petani" disabled={sibuk} on:click={(event) => bukaPetani(event, p)} /></td></tr>
-      {:else}<tr><td class="beli-kosong" colspan="4">Belum ada petani.</td></tr>{/each}</tbody>
+          <td><IconButton icon={Pencil} label={'Ubah divisi ' + p.nama} hint="Ubah divisi" disabled={sibuk} on:click={(event) => bukaDivisi(event, p)} /></td></tr>
+      {:else}<tr><td class="beli-kosong" colspan="4">Belum ada divisi.</td></tr>{/each}</tbody>
+    </table></div>
+  </div>
+
+  <!-- ===== Kendaraan ===== -->
+  <div class="panel beli-panel" id="tbs-panel-kendaraan" role="tabpanel" aria-labelledby="tbs-tab-kendaraan" hidden={tab !== 'kendaraan'}>
+    <header class="beli-baris-judul">
+      <h2>Kendaraan</h2>
+      <button class="primary tbs-ikon" type="button" disabled={sibuk} bind:this={kendaraanBaru} on:click={(event) => bukaKendaraan(event)}><Plus size={18} aria-hidden="true" />Tambah kendaraan</button>
+    </header>
+    {#if fk}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Menangani pintasan dari kontrol di dalam formulir.) -->
+      <form novalidate class="beli-form kisi tbs-form" aria-label={fk.id ? 'Ubah kendaraan' : 'Tambah kendaraan'} on:keydown={(event) => tombolForm(event, batalKendaraan)} on:submit|preventDefault={(event) => kirim(event, simpanKendaraan)}>
+        <label>No. polisi <input maxlength="20" required bind:this={noPolisi} bind:value={fk.no_polisi} /></label>
+        <label>Driver default <input maxlength="60" bind:value={fk.driver} /></label>
+        <label class="check"><input type="checkbox" bind:checked={fk.aktif} /> Aktif</label>
+        <div class="tbs-wide tbs-aksi">
+          <button class="primary" type="submit" disabled={sibuk} aria-keyshortcuts="Control+Enter Meta+Enter">Simpan</button>
+          <button class="secondary" type="button" disabled={sibuk} on:click={batalKendaraan}>Batal</button>
+          <small class="tbs-muted">Ctrl/⌘ + Enter untuk simpan · Esc untuk batal</small>
+        </div>
+      </form>
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
+    <div class="beli-gulir" role="region" aria-label="Daftar kendaraan" tabindex="0"><table class="beli-tabel">
+      <thead><tr><th>No. polisi</th><th>Driver default</th><th></th></tr></thead>
+      <tbody>{#each kendaraan as k (k.id)}
+        <tr><th scope="row">{k.no_polisi}{#if !k.aktif} <span class="beli-status gagal">nonaktif</span>{/if}</th><td>{k.driver ?? '—'}</td>
+          <td><IconButton icon={Pencil} label={'Ubah kendaraan ' + k.no_polisi} hint="Ubah kendaraan" disabled={sibuk} on:click={(event) => bukaKendaraan(event, k)} /></td></tr>
+      {:else}<tr><td class="beli-kosong" colspan="3">Belum ada kendaraan.</td></tr>{/each}</tbody>
     </table></div>
   </div>
 

@@ -23,7 +23,7 @@
       <dt>JAM TIMBANG</dt><dd>: {nota.jam ?? '-'}</dd>
     </dl>
   </div>
-  <p class="petani">Petani: <b>{nota.petani_nama}</b> ({nota.petani_kode}) · {nota.nomor}</p>
+  <p class="divisi">Divisi: <b>{nota.divisi_nama}</b> ({nota.divisi_kode}) · {nota.nomor}</p>
   <div class="isi">
     <table class="grading">
       <thead>
@@ -67,7 +67,7 @@
   .kepala { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 18px; margin: 0; }
   dt { font-weight: 600; } dd { margin: 0; font-weight: 700; }
-  .petani { margin: 10px 0; }
+  .divisi { margin: 10px 0; }
   .isi { display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px; align-items: start; }
   table { border-collapse: collapse; width: 100%; }
   .grading :is(th, td) { border: 1px solid #333; padding: 2px 6px; }

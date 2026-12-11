@@ -1,4 +1,4 @@
-//! TBS swadaya (web admin): nota timbang & grading dari POM, dibayar tunai ke petani lewat buku kas (sumber 'TBS').
+//! TBS swadaya (web admin): nota timbang & grading dari POM, dibayar tunai ke divisi lewat buku kas (sumber 'TBS').
 use chrono::{NaiveDate, NaiveDateTime};
 use oracle::Connection;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,16 @@ pub const RIPE: i64 = 3;
 
 pub fn migrate(c: &Connection) -> AppResult<usize> {
     let mut n = 0;
+    // Dulu MOB_TBS_PETANI / PETANI_ID: ganti nama sekali sebelum tbs.sql (yang memakai nama baru) dijalankan.
+    let ada = |sql: &str| c.query_row_as::<i64>(sql, &[]).map(|v| v > 0);
+    if ada("SELECT COUNT(*) FROM USER_TABLES WHERE TABLE_NAME='MOB_TBS_PETANI'")? {
+        c.execute("ALTER TABLE MOB_TBS_PETANI RENAME TO MOB_TBS_DIVISI", &[])?;
+        n += 1;
+    }
+    if ada("SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME='MOB_TBS_NOTA' AND COLUMN_NAME='PETANI_ID'")? {
+        c.execute("ALTER TABLE MOB_TBS_NOTA RENAME COLUMN PETANI_ID TO DIVISI_ID", &[])?;
+        n += 1;
+    }
     for ddl in include_str!("tbs.sql").replace("\r\n", "\n").split("\n/\n") {
         match c.execute(ddl.trim(), &[]) {
             Ok(_) => n += 1,
@@ -173,57 +183,107 @@ pub fn hitung(aturan: &[Aturan], target: i64, janjang_tiket: i64, tbs_kg: i64, h
     })
 }
 
-// ---------- Petani ----------
+// ---------- Divisi & kendaraan ----------
 
 #[derive(Serialize, Deserialize)]
-pub struct PetaniReq {
+pub struct DivisiReq {
     pub kode: String,
     pub nama: String,
     pub no_hp: Option<String>,
     pub aktif: bool,
 }
 
-pub fn daftar_petani(c: &Connection) -> AppResult<Value> {
+pub fn daftar_divisi(c: &Connection) -> AppResult<Value> {
     let mut out = Vec::new();
-    for r in c.query("SELECT ID,KODE,NAMA,NO_HP,AKTIF FROM MOB_TBS_PETANI ORDER BY NAMA", &[])? {
+    for r in c.query("SELECT ID,KODE,NAMA,NO_HP,AKTIF FROM MOB_TBS_DIVISI ORDER BY NAMA", &[])? {
         let r = r?;
         out.push(json!({
             "id": r.get::<_, i64>(0)?, "kode": r.get::<_, String>(1)?, "nama": r.get::<_, String>(2)?,
             "no_hp": r.get::<_, Option<String>>(3)?, "aktif": r.get::<_, String>(4)? == "Y",
         }));
     }
-    Ok(json!({ "petani": out }))
+    Ok(json!({ "divisi": out }))
 }
 
-pub fn simpan_petani(c: &Connection, id: Option<i64>, p: &PetaniReq) -> AppResult<Value> {
-    let kode = teks(&p.kode, 20, "Kode petani")?.to_uppercase();
-    let nama = teks(&p.nama, 100, "Nama petani")?;
-    let hp = teks_opsional(p.no_hp.as_deref(), 30, "No. HP")?;
-    let aktif = if p.aktif { "Y" } else { "T" };
+/// INSERT ... RETURNING ID atau UPDATE ... WHERE ID=:id; ORA-1 (unik) jadi Conflict.
+fn simpan_master(
+    c: &Connection,
+    id: Option<i64>,
+    insert: &str,
+    update: &str,
+    params: &[(&str, &dyn oracle::sql_type::ToSql)],
+    label: &str,
+    unik: &str,
+) -> AppResult<Value> {
     transaksi(c, || {
         let r = match id {
-            Some(id) => c
-                .execute_named(
-                    "UPDATE MOB_TBS_PETANI SET KODE=:k,NAMA=:n,NO_HP=:h,AKTIF=:a WHERE ID=:id",
-                    &[("k", &kode), ("n", &nama), ("h", &hp), ("a", &aktif), ("id", &id)],
-                )
-                .and_then(|s| s.row_count())
-                .map(|n| (n > 0).then_some(id)),
-            None => c
-                .execute_named(
-                    "INSERT INTO MOB_TBS_PETANI (KODE,NAMA,NO_HP,AKTIF) VALUES (:k,:n,:h,:a) RETURNING ID INTO :id",
-                    &[("k", &kode), ("n", &nama), ("h", &hp), ("a", &aktif), ("id", &None::<i64>)],
-                )
-                .and_then(|s| s.returned_values::<_, i64>("id"))
-                .map(|v| v.into_iter().next()),
+            Some(id) => {
+                let mut p = params.to_vec();
+                p.push(("id", &id));
+                c.execute_named(update, &p).and_then(|s| s.row_count()).map(|n| (n > 0).then_some(id))
+            }
+            None => {
+                let mut p = params.to_vec();
+                p.push(("id", &None::<i64>));
+                c.execute_named(insert, &p)
+                    .and_then(|s| s.returned_values::<_, i64>("id"))
+                    .map(|v| v.into_iter().next())
+            }
         };
         match r {
             Ok(Some(id)) => Ok(json!({ "id": id })),
-            Ok(None) => Err(AppError::NotFound("Petani tidak ditemukan".into())),
-            Err(e) if e.oci_code() == Some(1) => Err(AppError::Conflict("Kode petani sudah dipakai".into())),
+            Ok(None) => Err(AppError::NotFound(format!("{label} tidak ditemukan"))),
+            Err(e) if e.oci_code() == Some(1) => Err(AppError::Conflict(format!("{unik} sudah dipakai"))),
             Err(e) => Err(e.into()),
         }
     })
+}
+
+pub fn simpan_divisi(c: &Connection, id: Option<i64>, p: &DivisiReq) -> AppResult<Value> {
+    let kode = teks(&p.kode, 20, "Kode divisi")?.to_uppercase();
+    let nama = teks(&p.nama, 100, "Nama divisi")?;
+    let hp = teks_opsional(p.no_hp.as_deref(), 30, "No. HP")?;
+    let aktif = if p.aktif { "Y" } else { "T" };
+    simpan_master(
+        c, id,
+        "INSERT INTO MOB_TBS_DIVISI (KODE,NAMA,NO_HP,AKTIF) VALUES (:k,:n,:h,:a) RETURNING ID INTO :id",
+        "UPDATE MOB_TBS_DIVISI SET KODE=:k,NAMA=:n,NO_HP=:h,AKTIF=:a WHERE ID=:id",
+        &[("k", &kode), ("n", &nama), ("h", &hp), ("a", &aktif)],
+        "Divisi", "Kode divisi",
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct KendaraanReq {
+    pub no_polisi: String,
+    /// Driver default; di nota tetap bisa diubah.
+    pub driver: Option<String>,
+    pub aktif: bool,
+}
+
+pub fn daftar_kendaraan(c: &Connection) -> AppResult<Value> {
+    let mut out = Vec::new();
+    for r in c.query("SELECT ID,NO_POLISI,DRIVER,AKTIF FROM MOB_TBS_KENDARAAN ORDER BY NO_POLISI", &[])? {
+        let r = r?;
+        out.push(json!({
+            "id": r.get::<_, i64>(0)?, "no_polisi": r.get::<_, String>(1)?,
+            "driver": r.get::<_, Option<String>>(2)?, "aktif": r.get::<_, String>(3)? == "Y",
+        }));
+    }
+    Ok(json!({ "kendaraan": out }))
+}
+
+pub fn simpan_kendaraan(c: &Connection, id: Option<i64>, p: &KendaraanReq) -> AppResult<Value> {
+    let no = teks(&p.no_polisi, 20, "No. polisi")?.to_uppercase();
+    let driver = teks_opsional(p.driver.as_deref(), 60, "Nama driver")?;
+    let aktif = if p.aktif { "Y" } else { "T" };
+    simpan_master(
+        c, id,
+        "INSERT INTO MOB_TBS_KENDARAAN (NO_POLISI,DRIVER,AKTIF) VALUES (:np,:dr,:a) RETURNING ID INTO :id",
+        "UPDATE MOB_TBS_KENDARAAN SET NO_POLISI=:np,DRIVER=:dr,AKTIF=:a WHERE ID=:id",
+        &[("np", &no), ("dr", &driver), ("a", &aktif)],
+        "Kendaraan", "No. polisi",
+    )
 }
 
 // ---------- Aturan ----------
@@ -290,9 +350,8 @@ pub struct Janjang {
 
 #[derive(Serialize, Deserialize)]
 pub struct NotaReq {
-    pub petani_id: i64,
+    pub divisi_id: i64,
     pub kebun: String,
-    pub disivi: Option<String>,
     pub tanggal: NaiveDate,
     pub jam: Option<String>,
     pub driver: Option<String>,
@@ -310,19 +369,19 @@ pub struct NotaReq {
 pub struct FilterNota {
     pub dari: NaiveDate,
     pub sampai: NaiveDate,
-    pub petani: Option<i64>,
+    pub divisi: Option<i64>,
     /// BELUM / LUNAS; LUNAS menyaring menurut tanggal bayar, selain itu menurut tanggal nota.
     pub status: Option<String>,
 }
 
-const KOLOM: &str = "n.ID,n.PETANI_ID,p.KODE,p.NAMA,n.KEBUN,n.DISIVI,n.TANGGAL,n.JAM,n.DRIVER,n.NO_KENDARAAN,n.SAMPEL,
+const KOLOM: &str = "n.ID,n.DIVISI_ID,p.KODE,p.NAMA,n.KEBUN,n.DISIVI,n.TANGGAL,n.JAM,n.DRIVER,n.NO_KENDARAAN,n.SAMPEL,
     n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER,n.JANJANG_TIKET";
 
 fn nota_json(r: &oracle::Row) -> AppResult<Value> {
     let id: i64 = r.get(0)?;
     Ok(json!({
-        "id": id, "nomor": format!("TBS-{id:06}"), "petani_id": r.get::<_, i64>(1)?,
-        "petani_kode": r.get::<_, String>(2)?, "petani_nama": r.get::<_, String>(3)?,
+        "id": id, "nomor": format!("TBS-{id:06}"), "divisi_id": r.get::<_, i64>(1)?,
+        "divisi_kode": r.get::<_, String>(2)?, "divisi_nama": r.get::<_, String>(3)?,
         "kebun": r.get::<_, String>(4)?, "disivi": r.get::<_, Option<String>>(5)?,
         "tanggal": r.get::<_, NaiveDateTime>(6)?.date(), "jam": r.get::<_, Option<String>>(7)?,
         "driver": r.get::<_, Option<String>>(8)?, "no_kendaraan": r.get::<_, Option<String>>(9)?,
@@ -341,13 +400,13 @@ pub fn daftar_nota(c: &Connection, f: &FilterNota) -> AppResult<Value> {
     let lunas = f.status.as_deref() == Some("LUNAS");
     let kolom_tgl = if lunas { "n.TGL_BAYAR" } else { "n.TANGGAL" };
     let sql = format!(
-        "SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID
-         WHERE {kolom_tgl} BETWEEN :dari AND :sampai AND (:petani IS NULL OR n.PETANI_ID=:petani)
+        "SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_DIVISI p ON p.ID=n.DIVISI_ID
+         WHERE {kolom_tgl} BETWEEN :dari AND :sampai AND (:divisi IS NULL OR n.DIVISI_ID=:divisi)
            AND (:status IS NULL OR (:status='LUNAS' AND n.TGL_BAYAR IS NOT NULL) OR (:status='BELUM' AND n.TGL_BAYAR IS NULL))
          ORDER BY {kolom_tgl},n.ID"
     );
     let mut out = Vec::new();
-    for r in c.query_named(&sql, &[("dari", &f.dari), ("sampai", &f.sampai), ("petani", &f.petani), ("status", &f.status)])? {
+    for r in c.query_named(&sql, &[("dari", &f.dari), ("sampai", &f.sampai), ("divisi", &f.divisi), ("status", &f.status)])? {
         out.push(nota_json(&r?)?);
     }
     Ok(json!({ "nota": out }))
@@ -355,7 +414,7 @@ pub fn daftar_nota(c: &Connection, f: &FilterNota) -> AppResult<Value> {
 
 pub fn detail_nota(c: &Connection, id: i64) -> AppResult<Value> {
     let r = opt(c.query_row_named(
-        &format!("SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID WHERE n.ID=:id"),
+        &format!("SELECT {KOLOM} FROM MOB_TBS_NOTA n JOIN MOB_TBS_DIVISI p ON p.ID=n.DIVISI_ID WHERE n.ID=:id"),
         &[("id", &id)],
     ))?
     .ok_or_else(|| AppError::NotFound("Nota TBS tidak ditemukan".into()))?;
@@ -387,7 +446,6 @@ fn kunci_belum_bayar(c: &Connection, id: i64) -> AppResult<i64> {
 
 fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> AppResult<i64> {
     let kebun = teks(&p.kebun, 100, "Kebun")?;
-    let disivi = teks(p.disivi.as_deref().unwrap_or_default(), 50, "Disivi")?;
     let jam = teks(p.jam.as_deref().unwrap_or_default(), 5, "Jam timbang")?;
     let driver = teks(p.driver.as_deref().unwrap_or_default(), 60, "Nama driver")?;
     let kendaraan = teks(p.no_kendaraan.as_deref().unwrap_or_default(), 20, "No. kendaraan")?.to_uppercase();
@@ -397,9 +455,18 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     if p.tanggal > faktur::sekarang(c)?.0 {
         return Err(AppError::validation("Tanggal tidak boleh melewati hari ini"));
     }
-    let aktif: Option<String> = opt(c.query_row_as_named("SELECT AKTIF FROM MOB_TBS_PETANI WHERE ID=:id", &[("id", &p.petani_id)]))?;
-    if aktif.as_deref() != Some("Y") {
-        return Err(AppError::validation("Petani tidak ditemukan atau tidak aktif"));
+    // DISIVI di nota = salinan kode divisi saat disimpan.
+    let disivi: String = opt(c.query_row_as_named(
+        "SELECT KODE FROM MOB_TBS_DIVISI WHERE ID=:id AND AKTIF='Y'",
+        &[("id", &p.divisi_id)],
+    ))?
+    .ok_or_else(|| AppError::validation("Divisi tidak ditemukan atau tidak aktif"))?;
+    let ada: i64 = c.query_row_as_named(
+        "SELECT COUNT(*) FROM MOB_TBS_KENDARAAN WHERE NO_POLISI=:np AND AKTIF='Y'",
+        &[("np", &kendaraan)],
+    )?;
+    if ada == 0 {
+        return Err(AppError::validation("Kendaraan tidak ditemukan atau tidak aktif"));
     }
     let jj: Vec<(i64, i64)> = p.janjang.iter().map(|j| (j.kategori, j.janjang)).collect();
     let pengaturan = pengaturan_grading(c)?;
@@ -420,9 +487,9 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     let id = match id {
         Some(id) => {
             c.execute_named(
-                "UPDATE MOB_TBS_NOTA SET PETANI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
+                "UPDATE MOB_TBS_NOTA SET DIVISI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
                    SAMPEL=:sp,JANJANG_TIKET=:jt,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
-                &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
+                &[("pt", &p.divisi_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
                   ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
             )?;
@@ -431,10 +498,10 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
         }
         None => c
             .execute_named(
-                "INSERT INTO MOB_TBS_NOTA (PETANI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,JANJANG_TIKET,TBS_KG,POTONGAN_KG,
+                "INSERT INTO MOB_TBS_NOTA (DIVISI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,JANJANG_TIKET,TBS_KG,POTONGAN_KG,
                    NETTO_KG,HARGA,TOTAL,DIBUAT_USER)
                  VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:jt,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
-                &[("pt", &p.petani_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
+                &[("pt", &p.divisi_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
                   ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
             )?

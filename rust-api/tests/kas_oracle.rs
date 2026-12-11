@@ -119,15 +119,40 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     assert_eq!(kas::daftar_akun(&c).unwrap()["akun"].as_array().unwrap().len(), 2);
 
     // TBS swadaya: nota contoh POM KSK -> bayar = kas keluar sebesar total nota, batal -> koreksi.
-    let pt = tbs::simpan_petani(&c, None, &tbs::PetaniReq { kode: "KKL-01".into(), nama: "Petani A".into(), no_hp: None, aktif: true })
+    let dv = tbs::simpan_divisi(&c, None, &tbs::DivisiReq { kode: "kkl-01".into(), nama: "Divisi A".into(), no_hp: None, aktif: true })
         .unwrap()["id"].as_i64().unwrap();
+    let kr = |aktif| tbs::KendaraanReq { no_polisi: "kh 8954 sd".into(), driver: Some("DIKI".into()), aktif };
+    let kd = tbs::simpan_kendaraan(&c, None, &kr(false)).unwrap()["id"].as_i64().unwrap();
+    assert!(matches!(tbs::simpan_kendaraan(&c, None, &kr(true)), Err(AppError::Conflict(_))));
     let jj = |k, j| tbs::Janjang { kategori: k, janjang: j };
-    let nota = tbs::NotaReq {
-        petani_id: pt, kebun: "KOPERASI KUSUMA LESTARI".into(), disivi: Some("KKL-01".into()), tanggal: hari,
+    let mut nota = tbs::NotaReq {
+        divisi_id: dv, kebun: "KOPERASI KUSUMA LESTARI".into(), tanggal: hari,
         jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()),
-        sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(2, 6), jj(4, 8), jj(7, 8)],
+        sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(1, 0), jj(2, 6), jj(4, 8), jj(5, 0), jj(6, 0), jj(7, 8), jj(8, 0)],
     };
+    // Kendaraan nonaktif ditolak; setelah diaktifkan nota tersimpan dengan DISIVI = kode divisi.
+    assert!(tbs::buat_nota(&c, &u, &key(), &nota).unwrap_err().to_string().contains("Kendaraan"));
+    tbs::simpan_kendaraan(&c, Some(kd), &kr(true)).unwrap();
     let id: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    let d = tbs::detail_nota(&c, id).unwrap();
+    assert_eq!((d["disivi"].as_str(), d["divisi_nama"].as_str()), (Some("KKL-01"), Some("Divisi A")));
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
+    assert!(tbs::simpan_aturan(&c, &[], Some(0)).is_err());
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
+    tbs::simpan_aturan(&c, &[], Some(100)).unwrap();
+    tbs::migrate(&c).unwrap();
+    assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 100);
+    assert!(matches!(
+        tbs::buat_nota(&c, &u, &key(), &nota),
+        Err(AppError::Rule { kode: "TARGET_SAMPEL_BERUBAH", .. })
+    ));
+    tbs::ubah_nota(&c, &u, id, &nota).unwrap();
+    assert_eq!(tbs::detail_nota(&c, id).unwrap()["sampel"], 125);
+    nota.sampel = 100;
+    let id_baru: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    assert_eq!(tbs::detail_nota(&c, id_baru).unwrap()["sampel"], 100);
+    tbs::hapus_nota(&c, id_baru).unwrap();
+
     // Total bergantung aturan grading di DB; yang diuji di sini alur kasnya.
     let total = tbs::detail_nota(&c, id).unwrap()["total"].as_i64().unwrap();
     let sebelum = saldo(k);
