@@ -31,8 +31,9 @@ class _ApiPeriode extends ApiClient {
   }) async {
     expect(p, '/api/v1/admin/pengaturan-periode/202601');
     pengosongan.add(body! as Map<String, dynamic>);
-    if (adaTransaksi)
+    if (adaTransaksi) {
       throw ApiException('Periode sudah dipakai transaksi.', status: 409);
+    }
     return {
       ...jadwal,
       'remise1': {'dari': null, 'sampai': null, 'ditutup': false},
@@ -74,6 +75,8 @@ void main() {
       await t.tap(find.text('Januari'));
       await t.pumpAndSettle();
       expect(find.text('Ditutup'), findsOneWidget);
+      expect(find.byIcon(Icons.lock), findsOneWidget);
+      expect(find.byIcon(Icons.lock_open_outlined), findsOneWidget);
       expect(find.text('Kosongkan jadwal'), findsNothing);
       expect(find.byIcon(Icons.edit_outlined), findsNWidgets(4));
 

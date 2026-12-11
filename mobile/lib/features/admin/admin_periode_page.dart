@@ -41,6 +41,44 @@ String _statusRentang(Map<String, dynamic> rentang) {
   return dari || sampai ? 'Belum lengkap' : 'Belum diatur';
 }
 
+class _LabelStatusRentang extends StatelessWidget {
+  const _LabelStatusRentang({required this.status});
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    if (status != 'Terbuka' && status != 'Ditutup') return Text(status);
+    final ditutup = status == 'Ditutup';
+    final warna = Theme.of(context).colorScheme;
+    final teks = ditutup ? warna.onSecondaryContainer : warna.onSurface;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: ditutup ? warna.secondaryContainer : null,
+          border: ditutup ? null : Border.all(color: warna.outline),
+          borderRadius: BorderRadius.circular(ditutup ? 5 : 16),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              ditutup ? Icons.lock : Icons.lock_open_outlined,
+              size: 15,
+              color: teks,
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(status, style: TextStyle(color: teks)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _Jadwal {
   const _Jadwal(this.data);
   final Map<String, dynamic> data;
@@ -295,7 +333,9 @@ class _DetailPeriodeState extends State<_DetailPeriode> {
                 children: [
                   ListTile(
                     title: Text(bagian.value),
-                    subtitle: Text(_statusRentang(_jadwal.rentang(bagian.key))),
+                    subtitle: _LabelStatusRentang(
+                      status: _statusRentang(_jadwal.rentang(bagian.key)),
+                    ),
                   ),
                   for (final batas in _batas.entries)
                     ListTile(
