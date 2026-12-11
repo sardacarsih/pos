@@ -908,6 +908,8 @@ fn buat_produk_kode_berurutan_duplikat_dan_idempoten() {
             nik: "TUNAI".into(),
             tenor: None,
             uang_bayar: Some(60000),
+            pelanggan_pos_id: None,
+            metode_bayar: None,
             baris: vec![faktur::BarisReq { product_id: id, qty: Decimal::ONE, satuan: Some(nama_satuan) }],
         },
         &faktur::Opsi { default_nik: "TUNAI", default_max_tenor: 1, demo: false },
@@ -918,13 +920,52 @@ fn buat_produk_kode_berurutan_duplikat_dan_idempoten() {
     let stok = katalog::stok_map(&c, &[p.kode.clone()], awal, hari).unwrap();
     assert_eq!(stok[&p.kode], Decimal::new(18, 0));
 
+    use db::pelanggan_pos;
+    assert_eq!(pelanggan_pos::migrate(&c, "TUNAI").unwrap(), 0);
+    assert_eq!(pelanggan_pos::migrate(&c, "TUNAI").unwrap(), 0);
+    pelanggan_pos::simpan(&c, None, &pelanggan_pos::DataNonAnggota {
+        nama: "Pelanggan Kredit Uji".into(),
+        unit_kerja: "UJI".into(),
+        aktif: true,
+        limit_kredit: 55_000,
+    }).unwrap();
+    let pembeli = pelanggan_pos::daftar(&c).unwrap().pop().unwrap();
+    let kasir = faktur::Kasir { id: uid, username: "uji".into(), nama: "Kasir Uji".into(), kategori: vec![] };
+    let opsi = faktur::Opsi { default_nik: "TUNAI", default_max_tenor: 1, demo: false };
+    let kunci_kredit = uuid::Uuid::new_v4().to_string();
+    let (nomor_kredit, _) = faktur::terbitkan_nomor(&c, uid, &kunci_kredit).unwrap();
+    let req = faktur::SimpanReq {
+        no_transaksi: nomor_kredit.clone(),
+        nik: String::new(),
+        tenor: Some(1),
+        uang_bayar: None,
+        pelanggan_pos_id: Some(pembeli.id),
+        metode_bayar: Some(faktur::MetodeBayar::Kredit),
+        baris: vec![faktur::BarisReq { product_id: id, qty: Decimal::ONE, satuan: Some("BOX".into()) }],
+    };
+    let kredit = faktur::simpan(&c, &kasir, &req, &opsi, &kunci_kredit).unwrap();
+    assert_eq!((kredit.total, kredit.jadwal.len()), (55_000, 1));
+    assert!(faktur::simpan(&c, &kasir, &req, &opsi, &kunci_kredit).unwrap().duplikat);
+    assert!(pelanggan_pos::ambil_nonanggota(&c, pembeli.id, true, Decimal::ONE).is_err());
+    c.rollback().unwrap();
+    let bayar = uuid::Uuid::new_v4().to_string();
+    pelanggan_pos::bayar(&c, uid, &bayar, &nomor_kredit, 25_000).unwrap();
+    pelanggan_pos::bayar(&c, uid, &bayar, &nomor_kredit, 25_000).unwrap();
+    pelanggan_pos::ambil_nonanggota(&c, pembeli.id, true, Decimal::from(25_000)).unwrap();
+    c.rollback().unwrap();
+    assert!(pelanggan_pos::bayar(&c, uid, "kelebihan", &nomor_kredit, 30_001).is_err());
+    pelanggan_pos::bayar(&c, uid, "lunas", &nomor_kredit, 30_000).unwrap();
+    let awal_bulan = hari.format("%Y-%m-01").to_string();
+    assert_eq!(pelanggan_pos::tagihan(&c, &awal_bulan).unwrap().len(), 1);
+    c.execute("DELETE FROM MOB_PUSH_QUEUE WHERE NO_TRANSAKSI = :1", &[&nomor_kredit]).unwrap();
+
     c.execute("DELETE FROM MOB_PUSH_QUEUE WHERE NO_TRANSAKSI = :1", &[&nomor]).unwrap();
     c.execute("DELETE FROM MOB_NOMOR WHERE USER_ID = :1", &[&uid]).unwrap();
     c.execute("DELETE FROM MOB_IDEMPOTENCY WHERE USER_ID = :1", &[&uid]).unwrap();
     c.execute("DELETE FROM MOB_USER WHERE USER_ID = :1", &[&uid]).unwrap();
     c.commit().unwrap();
-    for tabel in ["POS_PERIODE", "FIN_ANGGOTA", "FIN_UNITKERJA", "FIN_SETTINGS"] {
-        c.execute(&format!("DROP TABLE {tabel} PURGE"), &[]).unwrap();
+    for tabel in ["MOB_PIUTANG_BAYAR", "MOB_PIUTANG_JADWAL", "MOB_PIUTANG_POS", "MOB_PELANGGAN_POS", "POS_PERIODE", "FIN_ANGGOTA", "FIN_UNITKERJA", "FIN_SETTINGS"] {
+        c.execute(&format!("DROP TABLE {tabel} CASCADE CONSTRAINTS PURGE"), &[]).unwrap();
     }
 }
 

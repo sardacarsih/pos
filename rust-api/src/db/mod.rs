@@ -9,7 +9,9 @@ pub mod foto;
 pub mod kas;
 pub mod katalog;
 pub mod opname;
+pub mod pelanggan_pos;
 pub mod pembelian;
+pub mod penjualan;
 pub mod persediaan;
 pub mod pinjaman;
 pub mod profil;
@@ -93,6 +95,7 @@ pub fn migrate(conn: &Connection) -> AppResult<usize> {
     done += pembelian::migrate(conn)?;
     done += kas::migrate(conn)?;
     done += pinjaman::migrate(conn)?;
+    done += penjualan::migrate(conn)?;
     done += tbs::migrate(conn)?;
     Ok(done)
 }

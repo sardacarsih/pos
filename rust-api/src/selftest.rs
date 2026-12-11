@@ -180,6 +180,10 @@ pub fn jalankan(conn: &Connection) -> AppResult<Vec<Hasil>> {
         let i = faktur::info_periode(conn, hari)?;
         Ok(format!("{:?}", i.map(|x| x.periode)))
     }));
+    h.push(cek("pengaturan periode (jadwal dan pemakaian)", || {
+        crate::routes::pengaturan_periode::selftest(conn, hari)?;
+        Ok("Kueri jadwal dan pemakaian berhasil".into())
+    }));
     h.push(cek("dashboard admin (kemarin, tren, perhatian)", || {
         let d = dashboard::dashboard_admin(conn)?;
         Ok(format!("hari ini {} transaksi, tren {} hari, harga<=HPP {}, tanpa HPP {}", d.ringkasan.jumlah, d.tren.len(), d.perhatian.harga_rendah, d.perhatian.tanpa_hpp))

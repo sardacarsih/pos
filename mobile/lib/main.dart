@@ -13,6 +13,7 @@ import 'features/admin/admin_dashboard_page.dart';
 import 'features/admin/admin_katalog_page.dart';
 import 'features/admin/admin_page.dart';
 import 'features/admin/admin_pinjaman_page.dart';
+import 'features/admin/admin_periode_page.dart';
 import 'features/admin/admin_rekap_page.dart';
 import 'features/anggota/anggota_shell.dart';
 import 'features/anggota/pinjaman_page.dart';
@@ -87,6 +88,12 @@ final routerProvider = Provider<GoRouter>((ref) {
               user: AdminPage(),
               pinjaman: AdminPinjamanPage(),
             ),
+        routes: [
+          GoRoute(
+            path: 'pengaturan-periode',
+            builder: (_, _) => const AdminPeriodePage(),
+          ),
+        ],
       ),
     ],
   );

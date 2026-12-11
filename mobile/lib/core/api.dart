@@ -214,6 +214,9 @@ class ApiClient {
           options: headers == null ? null : Options(headers: headers),
         ),
       );
+  Future<dynamic> patch(String p, {Object? body}) =>
+      _call(() => _dio.patch<dynamic>(p, data: body));
+
   Future<dynamic> delete(
     String p, {
     Object? body,

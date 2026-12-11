@@ -16,7 +16,7 @@ use crate::{
 const KASIR: &[Role] = &[Role::Kasir];
 const KASIR_ADMIN: &[Role] = &[Role::Kasir, Role::Admin];
 /// Katalog barang read-only: juga dipakai anggota untuk belanja mandiri.
-const KATALOG: &[Role] = &[Role::Kasir, Role::Anggota];
+const KATALOG: &[Role] = &[Role::Kasir, Role::Anggota, Role::Admin];
 
 /// Status periode hari ini. Dibaca semua peran (kasir untuk blokir jual, anggota/admin untuk chip topbar web);
 /// datanya tidak sensitif, dan peran() tetap menolak akun yang masih memakai password sementara.
@@ -90,7 +90,7 @@ pub async fn nomor(
     a: Auth,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let id = a.peran(KASIR)?.sub;
+    let id = a.peran(KASIR_ADMIN)?.sub;
     let key = idempotency_key(&headers)?;
     let no =db::run(&s.pool, move |c| faktur::terbitkan_nomor(c, id, &key)).await?;
     Ok(Json(json!({ "no_transaksi": no.0, "duplikat": no.1 })))
@@ -311,11 +311,12 @@ pub async fn pelanggan(
         size: q.size,
     };
     let (page, size, teks) = (pg.page(), pg.size(), pg.q.clone());
+    let nik = s.cfg.default_nik.clone();
+    let nik_pelanggan_umum = belum_akun.then(|| nik.clone());
     let h = db::run(&s.pool, move |c| {
-        katalog::cari_pelanggan(c, teks.as_deref(), page, size, belum_akun)
+        katalog::cari_pelanggan(c, teks.as_deref(), page, size, nik_pelanggan_umum.as_deref())
     })
     .await?;
-    let nik = s.cfg.default_nik.clone();
     let items: Vec<PelangganResp> = h.items.into_iter().map(|p| pel_resp(p, &nik)).collect();
     Ok(halaman(items, h.ada_lagi, page))
 }
@@ -365,7 +366,7 @@ pub async fn simpan(
     headers: HeaderMap,
     Json(req): Json<faktur::SimpanReq>,
 ) -> AppResult<Json<faktur::FakturResp>> {
-    let cl = a.peran(KASIR)?.clone();
+    let cl = a.peran(KASIR_ADMIN)?.clone();
     let key = idempotency_key(&headers)?;
     let kategori = db::run(&s.pool, user::allowed_kategori).await?;
     let nik_default = s.cfg.default_nik.clone();
@@ -399,7 +400,7 @@ pub async fn faktur(
     a: Auth,
     Path(no): Path<String>,
 ) -> AppResult<Json<faktur::FakturResp>> {
-    let id = a.peran(KASIR)?.sub;
+    let id = a.peran(KASIR_ADMIN)?.sub;
     let f = db::run(&s.pool, move |c| {
         let milik = opt(c.query_row_named("SELECT 1 FROM MOB_NOMOR WHERE NO_TRANSAKSI = :n AND USER_ID = :u AND USED_AT IS NOT NULL", &[("n", &no), ("u", &id)]))?;
         if milik.is_none() {
