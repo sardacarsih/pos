@@ -127,7 +127,7 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     let jj = |k, j| tbs::Janjang { kategori: k, janjang: j };
     let mut nota = tbs::NotaReq {
         divisi_id: dv, kebun: "KOPERASI KUSUMA LESTARI".into(), tanggal: hari,
-        jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()),
+        jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()), no_spb: Some("spb-001".into()),
         sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(1, 0), jj(2, 6), jj(4, 8), jj(5, 0), jj(6, 0), jj(7, 8), jj(8, 0)],
     };
     // Kendaraan nonaktif ditolak; setelah diaktifkan nota tersimpan dengan DISIVI = kode divisi.
@@ -136,6 +136,10 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     let id: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
     let d = tbs::detail_nota(&c, id).unwrap();
     assert_eq!((d["disivi"].as_str(), d["divisi_nama"].as_str()), (Some("KKL-01"), Some("Divisi A")));
+    assert_eq!(d["no_spb"], "SPB-001");
+    // No. SPB unik: nota baru dengan SPB yang sama ditolak.
+    assert!(matches!(tbs::buat_nota(&c, &u, &key(), &nota), Err(AppError::Conflict(_))));
+    nota.no_spb = Some("SPB-002".into());
     assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
     assert!(tbs::simpan_aturan(&c, &[], Some(0)).is_err());
     assert_eq!(tbs::pengaturan_grading(&c).unwrap().target_sampel, 125);
@@ -149,6 +153,7 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
     tbs::ubah_nota(&c, &u, id, &nota).unwrap();
     assert_eq!(tbs::detail_nota(&c, id).unwrap()["sampel"], 125);
     nota.sampel = 100;
+    nota.no_spb = Some("SPB-003".into());
     let id_baru: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
     assert_eq!(tbs::detail_nota(&c, id_baru).unwrap()["sampel"], 100);
     tbs::hapus_nota(&c, id_baru).unwrap();

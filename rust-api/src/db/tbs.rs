@@ -356,6 +356,7 @@ pub struct NotaReq {
     pub jam: Option<String>,
     pub driver: Option<String>,
     pub no_kendaraan: Option<String>,
+    pub no_spb: Option<String>,
     /// Target yang digunakan untuk pratinjau, diverifikasi terhadap target resmi.
     pub sampel: i64,
     /// Jumlah janjang pada tiket timbang.
@@ -375,7 +376,7 @@ pub struct FilterNota {
 }
 
 const KOLOM: &str = "n.ID,n.DIVISI_ID,p.KODE,p.NAMA,n.KEBUN,n.DISIVI,n.TANGGAL,n.JAM,n.DRIVER,n.NO_KENDARAAN,n.SAMPEL,
-    n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER,n.JANJANG_TIKET";
+    n.TBS_KG,n.POTONGAN_KG,n.NETTO_KG,n.HARGA,n.TOTAL,n.TGL_BAYAR,n.BAYAR_USER,n.DIBUAT_USER,n.JANJANG_TIKET,n.NO_SPB";
 
 fn nota_json(r: &oracle::Row) -> AppResult<Value> {
     let id: i64 = r.get(0)?;
@@ -389,7 +390,7 @@ fn nota_json(r: &oracle::Row) -> AppResult<Value> {
         "netto_kg": r.get::<_, i64>(13)?, "harga": r.get::<_, i64>(14)?, "total": r.get::<_, i64>(15)?,
         "tgl_bayar": r.get::<_, Option<NaiveDateTime>>(16)?.map(|d| d.date()),
         "bayar_user": r.get::<_, Option<String>>(17)?, "dibuat_user": r.get::<_, Option<String>>(18)?,
-        "janjang_tiket": r.get::<_, Option<i64>>(19)?,
+        "janjang_tiket": r.get::<_, Option<i64>>(19)?, "no_spb": r.get::<_, Option<String>>(20)?,
     }))
 }
 
@@ -449,6 +450,7 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     let jam = teks(p.jam.as_deref().unwrap_or_default(), 5, "Jam timbang")?;
     let driver = teks(p.driver.as_deref().unwrap_or_default(), 60, "Nama driver")?;
     let kendaraan = teks(p.no_kendaraan.as_deref().unwrap_or_default(), 20, "No. kendaraan")?.to_uppercase();
+    let spb = teks(p.no_spb.as_deref().unwrap_or_default(), 30, "No. SPB")?.to_uppercase();
     if chrono::NaiveTime::parse_from_str(&jam, "%H:%M").is_err() {
         return Err(AppError::validation("Jam timbang tidak valid"));
     }
@@ -467,6 +469,13 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     )?;
     if ada == 0 {
         return Err(AppError::validation("Kendaraan tidak ditemukan atau tidak aktif"));
+    }
+    let dipakai: i64 = c.query_row_as_named(
+        "SELECT COUNT(*) FROM MOB_TBS_NOTA WHERE NO_SPB=:s AND ID<>NVL(:id,-1)",
+        &[("s", &spb), ("id", &id)],
+    )?;
+    if dipakai > 0 {
+        return Err(AppError::Conflict(format!("No. SPB {spb} sudah dipakai nota lain")));
     }
     let jj: Vec<(i64, i64)> = p.janjang.iter().map(|j| (j.kategori, j.janjang)).collect();
     let pengaturan = pengaturan_grading(c)?;
@@ -487,10 +496,10 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
     let id = match id {
         Some(id) => {
             c.execute_named(
-                "UPDATE MOB_TBS_NOTA SET DIVISI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,
+                "UPDATE MOB_TBS_NOTA SET DIVISI_ID=:pt,KEBUN=:kb,DISIVI=:dv,TANGGAL=:tg,JAM=:jm,DRIVER=:dr,NO_KENDARAAN=:nk,NO_SPB=:sb,
                    SAMPEL=:sp,JANJANG_TIKET=:jt,TBS_KG=:tb,POTONGAN_KG=:po,NETTO_KG=:ne,HARGA=:hg,TOTAL=:tt WHERE ID=:id",
                 &[("pt", &p.divisi_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("nk", &kendaraan), ("sb", &spb), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("id", &id)],
             )?;
             c.execute_named("DELETE FROM MOB_TBS_GRADING WHERE NOTA_ID=:id", &[("id", &id)])?;
@@ -498,11 +507,11 @@ fn tulis_nota(c: &Connection, u: &Operator, id: Option<i64>, p: &NotaReq) -> App
         }
         None => c
             .execute_named(
-                "INSERT INTO MOB_TBS_NOTA (DIVISI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,SAMPEL,JANJANG_TIKET,TBS_KG,POTONGAN_KG,
+                "INSERT INTO MOB_TBS_NOTA (DIVISI_ID,KEBUN,DISIVI,TANGGAL,JAM,DRIVER,NO_KENDARAAN,NO_SPB,SAMPEL,JANJANG_TIKET,TBS_KG,POTONGAN_KG,
                    NETTO_KG,HARGA,TOTAL,DIBUAT_USER)
-                 VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sp,:jt,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
+                 VALUES (:pt,:kb,:dv,:tg,:jm,:dr,:nk,:sb,:sp,:jt,:tb,:po,:ne,:hg,:tt,:us) RETURNING ID INTO :id",
                 &[("pt", &p.divisi_id), ("kb", &kebun), ("dv", &disivi), ("tg", &p.tanggal), ("jm", &jam), ("dr", &driver),
-                  ("nk", &kendaraan), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
+                  ("nk", &kendaraan), ("sb", &spb), ("sp", &sampel), ("jt", &p.janjang_tiket), ("tb", &p.tbs_kg), ("po", &h.potongan_kg),
                   ("ne", &h.netto_kg), ("hg", &p.harga), ("tt", &h.total), ("us", &u.nama), ("id", &None::<i64>)],
             )?
             .returned_values::<_, i64>("id")?

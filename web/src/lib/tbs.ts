@@ -14,7 +14,7 @@ export interface BarisGrading {
 }
 export interface Nota {
   id: number; nomor: string; divisi_id: number; divisi_kode: string; divisi_nama: string; kebun: string; disivi: string | null;
-  tanggal: string; jam: string | null; driver: string | null; no_kendaraan: string | null; sampel: number; janjang_tiket: number | null;
+  tanggal: string; jam: string | null; driver: string | null; no_kendaraan: string | null; no_spb: string | null; sampel: number; janjang_tiket: number | null;
   tbs_kg: number; potongan_kg: number; netto_kg: number; harga: number; total: number; tgl_bayar: string | null;
   bayar_user: string | null; dibuat_user: string | null; grading?: BarisGrading[];
 }
