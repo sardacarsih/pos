@@ -210,7 +210,7 @@
       {:else if view === 'belanja'}<Shop {user}/>
       {:else if user.role === 'ADMIN' && view === 'users'}<Users currentUserId={user.id}/>
       {:else if user.role === 'ADMIN' && view === 'anggota-admin'}<AnggotaAdmin/>
-      {:else if user.role === 'ADMIN' && view === 'pengaturan-periode'}<PengaturanPeriode/>
+      {:else if user.role === 'ADMIN' && view === 'pengaturan-periode'}<PengaturanPeriode onStatus={(hasil) => periode = statusPeriode(hasil)}/>
       {:else if user.role === 'ADMIN' && view === 'tagihan-rekap'}<TagihanRekap/>
       {:else if user.role === 'ADMIN' && view === 'persediaan'}<Persediaan bind:this={persediaan} {tabAwal}/>
       {:else if user.role === 'ADMIN' && ['produk','harga','rekap'].includes(view)}<Admin {view}/>
