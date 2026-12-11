@@ -5,6 +5,7 @@
   import X from '@lucide/svelte/icons/x';
   import { api, query } from './api';
   import { validasiSesuaikan } from './persediaan';
+  import { konfirmasi } from './konfirmasi';
 
   interface Barang { id: number; kode: string; nama: string; satuan: string; stok: number }
   interface Sesuai {
@@ -65,7 +66,7 @@
     if (salah) { buatGalat = salah; return; }
     const qty = Number(buat.qty.trim());
     if (qty < 0 && produkDipilih && produkDipilih.stok + qty < 0
-      && !confirm(`Stok ${produkDipilih.nama} akan menjadi ${angka.format(produkDipilih.stok + qty)} ${produkDipilih.satuan} (negatif). Lanjutkan?`)) return;
+      && !(await konfirmasi(`Stok ${produkDipilih.nama} akan menjadi ${angka.format(produkDipilih.stok + qty)} ${produkDipilih.satuan} (negatif). Lanjutkan?`, { judul: 'Stok menjadi negatif', ok: 'Tetap simpan', bahaya: true }))) return;
     menyimpan = true; buatGalat = '';
     try {
       const r = await api<Hasil>('/admin/persediaan/sesuaikan', {

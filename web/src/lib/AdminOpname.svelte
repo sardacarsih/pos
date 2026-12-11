@@ -8,6 +8,7 @@
   import { teksQty, type BarisEdit } from './dokumenEdit';
   import { MAKS_BARANG, bedaStok, hasilSimpanBelumPasti, jumlahFisik, kolomHitungan, payloadHitungan, statusHitungan } from './opname';
   import type { KolomHitung, SatuanTambahan } from './opname';
+  import { konfirmasi } from './konfirmasi';
 
   interface Barang {
     id: number;
@@ -69,12 +70,13 @@
     return () => { hidup = false; };
   });
 
-  export function bolehKeluar(): boolean {
+  export const adaDraf = (): boolean => menyimpan || draf.length > 0;
+  export async function bolehKeluar(): Promise<boolean> {
     if (menyimpan) return false;
     if (!draf.length) return true;
-    return window.confirm(tertunda
+    return konfirmasi(tertunda
       ? 'Hasil simpan belum terkonfirmasi. Akhiri sesi dan buang draf dari layar ini?'
-      : 'Akhiri sesi dan buang hitungan yang belum tersimpan?');
+      : 'Akhiri sesi dan buang hitungan yang belum tersimpan?', { judul: 'Buang hitungan?', ok: 'Buang dan keluar', bahaya: true });
   }
 
   function sebelumTutup(event: BeforeUnloadEvent) {
@@ -189,7 +191,7 @@
   }
 
   async function batal() {
-    if (!bolehKeluar()) return;
+    if (!(await bolehKeluar())) return;
     resetCari();
     draf = [];
     aktif = null;

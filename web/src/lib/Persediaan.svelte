@@ -27,13 +27,14 @@
   let tabAwalTerakhir = tabAwal;
   $: if (tabAwal !== tabAwalTerakhir) { tabAwalTerakhir = tabAwal; void pilihTab(tabAwal); }
 
-  export function bolehKeluar(): boolean {
-    return opnameRef?.bolehKeluar() ?? true;
+  export const adaDraf = (): boolean => opnameRef?.adaDraf() ?? false;
+  export async function bolehKeluar(): Promise<boolean> {
+    return opnameRef ? opnameRef.bolehKeluar() : true;
   }
 
   async function pilihTab(target: TabSedia) {
     if (target === tab) return;
-    if (tab === 'opname' && opnameRef && !opnameRef.bolehKeluar()) return;
+    if (tab === 'opname' && opnameRef && !(await opnameRef.bolehKeluar())) return;
     tab = target;
     await tick();
     document.getElementById('sedia-tab-' + target)?.focus();

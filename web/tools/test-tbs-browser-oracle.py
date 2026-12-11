@@ -24,6 +24,20 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+
+def jawab_konfirmasi(page, ya, teks=None):
+    """Jawab dialog konfirmasi aplikasi (KonfirmasiDialog): Batal terfokus lebih dulu; tidak = Esc."""
+    dlg = page.locator("dialog.konfirmasi")
+    expect(dlg).to_be_visible()
+    if teks:
+        expect(dlg).to_contain_text(teks)
+    expect(dlg.get_by_role("button", name="Batal", exact=True)).to_be_focused()
+    if ya:
+        dlg.locator(".tombol button").last.click()
+    else:
+        page.keyboard.press("Escape")
+    expect(dlg).to_be_hidden()
+
 ROOT = Path(__file__).resolve().parents[2]
 RUST = ROOT / "rust-api"
 WEB = ROOT / "web"
@@ -208,15 +222,15 @@ def test_browser(url, password, date):
         pay.click()
         expect(alert).to_have_text("Pilih akun kas TBS.")
         panel.get_by_label("Akun kas TBS").select_option(label="E2E — Kas TBS E2E")
-        page.once("dialog", lambda box: box.accept())
         pay.click()
+        jawab_konfirmasi(page, True)
         expect(page.get_by_role("status").filter(has_text="dibayar dan diposting")).to_be_visible()
         panel.get_by_label("Status").select_option("LUNAS")
         panel.get_by_role("button", name="Tampilkan").click()
         reverse = panel.get_by_role("button", name=f"Batal bayar {nomor}")
         expect(reverse).to_be_visible()
-        page.once("dialog", lambda box: box.accept())
         reverse.click()
+        jawab_konfirmasi(page, True)
         expect(page.get_by_role("status").filter(has_text=f"Pembayaran {nomor} dibatalkan.")).to_be_visible()
         detail = page.request.get(f"{api}/{nota_id}", headers=headers)
         assert detail.ok and detail.json()["tgl_bayar"] is None
