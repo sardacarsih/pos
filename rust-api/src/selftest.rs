@@ -97,6 +97,13 @@ pub fn jalankan(conn: &Connection) -> AppResult<Vec<Hasil>> {
         ("MOB_PRODUK_URUT", &["PRODUCT_ID"]),
         ("MOB_IDEMPOTENCY", &["USER_ID", "OPERASI", "IDEMPOTENCY_KEY", "RESOURCE_ID", "PAYLOAD_HASH"]),
         ("MOB_STOK_SESUAI", &["ID", "KODE_BARANG", "TANGGAL", "QTY", "ALASAN", "USER_ID", "USER_NAMA", "BALIK_ID", "CREATED_AT"]),
+        // TBS Swadaya: skema dari `pos-api migrate` (tbs.sql), tidak ikut deploy-api.ps1.
+        ("MOB_TBS_DIVISI", &["ID", "KODE", "NAMA", "NO_HP", "AKTIF"]),
+        ("MOB_TBS_KENDARAAN", &["ID", "NO_POLISI", "DRIVER", "AKTIF"]),
+        ("MOB_TBS_NOTA", &["ID", "DIVISI_ID", "TANGGAL", "NO_KENDARAAN", "DRIVER", "NO_SPB", "JANJANG_TIKET", "TBS_KG", "NETTO_KG", "TOTAL", "AKUN_ID"]),
+        ("MOB_TBS_GRADING", &["NOTA_ID", "KATEGORI", "JANJANG", "DENDA_KG"]),
+        ("MOB_TBS_ATURAN", &["KATEGORI", "NAMA", "AMBANG", "FAKTOR_PCT", "PEMBULATAN"]),
+        ("MOB_TBS_PENGATURAN", &["ID", "TARGET_SAMPEL"]),
     ];
     for (tabel, kolom) in skema {
         h.push(cek(format!("skema {tabel}"), || cek_kolom(conn, tabel, kolom)));
