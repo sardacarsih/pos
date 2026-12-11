@@ -191,7 +191,7 @@ def test_persediaan(url):
         sidebar.get_by_role("button", name=re.compile("^Persediaan")).click()
 
         tablist = page.get_by_role("tablist", name="Persediaan")
-        expect(tablist.get_by_role("tab")).to_have_count(6)
+        expect(tablist.get_by_role("tab")).to_have_count(7)
         kartu = tablist.get_by_role("tab", name="Kartu stok", exact=True)
         expect(kartu).to_have_attribute("aria-selected", "true")
         kartu.press("ArrowRight")
@@ -202,6 +202,10 @@ def test_persediaan(url):
         expect(kartu).to_be_focused()
         expect(kartu).to_have_attribute("aria-selected", "true")
         page.keyboard.press("End")
+        rusak_tab = tablist.get_by_role("tab", name="Barang rusak", exact=True)
+        expect(rusak_tab).to_be_focused()
+        expect(rusak_tab).to_have_attribute("aria-selected", "true")
+        page.keyboard.press("ArrowLeft")
         valuasi_item_tab = tablist.get_by_role("tab", name="Valuasi Item", exact=True)
         expect(valuasi_item_tab).to_be_focused()
         expect(valuasi_item_tab).to_have_attribute("aria-selected", "true")
@@ -417,7 +421,7 @@ def test_persediaan(url):
             assert halaman.get_by_role("tablist", name="Persediaan").count() == 0, peran
             halaman.close()
         browser.close()
-    print("Persediaan: 6 tab keyboard, kartu+paginasi, opname cepat multi-satuan (muat ulang satuan), opname baru multi-satuan (barcode tambahan), penyesuaian+balik, valuasi item+ambang, peran, dirty-guard, lebar numerik + gelap lulus.")
+    print("Persediaan: 7 tab keyboard, kartu+paginasi, opname cepat multi-satuan (muat ulang satuan), opname baru multi-satuan (barcode tambahan), penyesuaian+balik, valuasi item+ambang, peran, dirty-guard, lebar numerik + gelap lulus.")
 
 
 if __name__ == "__main__":
