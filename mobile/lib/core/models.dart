@@ -114,7 +114,17 @@ class Pelanggan {
       unit = _s(j['unit_nama']),
       status = _s(j['status']),
       limit = _i(j['limit']),
+      idPos = null,
       tunai = j['tunai'] == true;
+  Pelanggan.nonanggota(Map<String, dynamic> j)
+    : nik = '',
+      nama = _s(j['nama']),
+      unit = _s(j['unit_kerja']),
+      status = '',
+      limit = _i(j['limit_kredit']),
+      idPos = _i(j['id']),
+      tunai = false;
+  final int? idPos;
   final String nik, nama, unit, status;
   final int limit;
   final bool tunai;

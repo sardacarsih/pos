@@ -418,6 +418,8 @@ class ApiClient {
     required int tenor,
     required int? uangBayar,
     required List<Map<String, Object>> baris,
+    int? pelangganPosId,
+    String? metodeBayar,
   }) async => Faktur.fromJson(
     await post(
       '/api/v1/faktur',
@@ -427,10 +429,17 @@ class ApiClient {
         'nik': nik,
         'tenor': tenor,
         'uang_bayar': ?uangBayar,
+        'pelanggan_pos_id': ?pelangganPosId,
+        'metode_bayar': ?metodeBayar,
         'baris': baris,
       },
     ) as Map<String, dynamic>,
   );
+
+  Future<List<Pelanggan>> nonanggota() async => [
+    for (final item in await get('/api/v1/pelanggan-pos/nonanggota') as List)
+      Pelanggan.nonanggota(item as Map<String, dynamic>),
+  ];
 
   // ---- anggota ----
   Future<Ringkasan> ringkasan(int periode) async => Ringkasan.fromJson(

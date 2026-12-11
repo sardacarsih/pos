@@ -24,6 +24,9 @@ class BayarPage extends ConsumerStatefulWidget {
 
 class _BayarPageState extends ConsumerState<BayarPage> {
   Pelanggan? _pel;
+  bool _kreditNonanggota = false;
+  bool get _tunai =>
+      _pel?.idPos != null ? !_kreditNonanggota : _pel?.tunai == true;
   final _bayar = TextEditingController();
   int _tenor = 1;
   bool _busy = false;
@@ -57,7 +60,12 @@ class _BayarPageState extends ConsumerState<BayarPage> {
     final p = await Navigator.of(context).push<Pelanggan>(
       MaterialPageRoute(builder: (_) => const PelangganPicker()),
     );
-    if (p != null) setState(() => _pel = p);
+    if (p != null && mounted) {
+      setState(() {
+        _pel = p;
+        _kreditNonanggota = false;
+      });
+    }
   }
 
   Future<void> _bayarSekarang() async {
@@ -81,8 +89,10 @@ class _BayarPageState extends ConsumerState<BayarPage> {
         draft = CheckoutDraft(
           key: newCheckoutKey(),
           nik: pel.nik,
-          tenor: pel.tunai ? 1 : _tenor,
-          uangBayar: pel.tunai ? digitsToInt(_bayar.text) : null,
+          tenor: _tunai ? 1 : _tenor,
+          uangBayar: _tunai ? digitsToInt(_bayar.text) : null,
+          pelangganPosId: pel.idPos,
+          metodeBayar: pel.idPos == null ? null : (_tunai ? 'TUNAI' : 'KREDIT'),
           baris: cart.toRequest(),
         );
         await ref.read(checkoutStoreProvider).write(userId, draft);
@@ -101,6 +111,8 @@ class _BayarPageState extends ConsumerState<BayarPage> {
         nik: draft.nik,
         tenor: draft.tenor,
         uangBayar: draft.uangBayar,
+        pelangganPosId: draft.pelangganPosId,
+        metodeBayar: draft.metodeBayar,
         baris: draft.baris,
       );
       await ref.read(checkoutStoreProvider).clear(userId);
@@ -175,7 +187,7 @@ class _BayarPageState extends ConsumerState<BayarPage> {
           children: [
             Card(
               child: ListTile(
-                leading: pel == null || pel.tunai
+                leading: pel == null || pel.tunai || pel.idPos != null
                     ? CircleAvatar(
                         backgroundColor: Theme.of(context)
                             .colorScheme
@@ -190,7 +202,9 @@ class _BayarPageState extends ConsumerState<BayarPage> {
                 subtitle: pel == null
                     ? null
                     : Text(
-                        '${pel.nik}${pel.tunai ? ' · Tunai' : ' · ${pel.unit}'}',
+                        pel.idPos != null
+                            ? 'Nonanggota · ${pel.unit}'
+                            : '${pel.nik}${pel.tunai ? ' · Pelanggan umum' : ' · ${pel.unit}'}',
                       ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _busy || _draft != null ? null : _pilih,
@@ -225,7 +239,15 @@ class _BayarPageState extends ConsumerState<BayarPage> {
               ),
             ),
             const SizedBox(height: 16),
-            if (pel != null && pel.tunai) ...[
+            if (pel?.idPos != null)
+              SwitchListTile(
+                title: const Text('Bayar kredit'),
+                value: _kreditNonanggota,
+                onChanged: _busy || _draft != null || pel!.limit <= 0
+                    ? null
+                    : (nilai) => setState(() => _kreditNonanggota = nilai),
+              ),
+            if (pel != null && _tunai) ...[
               TextField(
                 enabled: !_busy && _draft == null,
                 controller: _bayar,
@@ -245,9 +267,11 @@ class _BayarPageState extends ConsumerState<BayarPage> {
                           : 'Kurang ${rupiah(-kembali)}'),
               ),
             ],
-            if (pel != null && !pel.tunai) ...[
+            if (pel != null && !_tunai) ...[
               Text(
-                'Kredit anggota${pel.limit == 0 ? ' (limit tidak dibatasi)' : ' · limit ${rupiah(pel.limit)}/periode'}',
+                pel.idPos != null
+                    ? 'Kredit nonanggota · limit ${rupiah(pel.limit)}'
+                    : 'Kredit anggota${pel.limit == 0 ? ' (limit tidak dibatasi)' : ' · limit ${rupiah(pel.limit)}/periode'}',
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<int>(
@@ -344,8 +368,24 @@ class _PelangganPickerState extends ConsumerState<PelangganPicker> {
     });
     final teks = _q.text.trim();
     try {
-      final r = await ref.read(apiProvider).pelanggan(q: teks);
-      if (mounted && teks == _q.text.trim()) setState(() => _items = r.items);
+      final api = ref.read(apiProvider);
+      final r = await api.pelanggan(q: teks);
+      var nonanggota = <Pelanggan>[];
+      try {
+        nonanggota = await api.nonanggota();
+      } on ApiException catch (e) {
+        if (e.status != 404) rethrow;
+      }
+      if (mounted && teks == _q.text.trim()) {
+        setState(
+          () => _items = [
+            ...r.items,
+            ...nonanggota.where(
+              (p) => p.nama.toLowerCase().contains(teks.toLowerCase()),
+            ),
+          ],
+        );
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.pesan);
     } finally {
@@ -514,14 +554,16 @@ class _PelangganPickerState extends ConsumerState<PelangganPicker> {
                         Card(
                           margin: const EdgeInsets.only(bottom: 8),
                           child: ListTile(
-                            leading: p.tunai
+                            leading: p.tunai || p.idPos != null
                                 ? CircleAvatar(
                                     backgroundColor: Theme.of(context)
                                         .colorScheme
                                         .primaryContainer,
                                     child: Icon(
                                       Icons.person_outline,
-                                      color: Theme.of(context).colorScheme.primary,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
                                     ),
                                   )
                                 : FotoAnggotaAvatar(nik: p.nik, nama: p.nama),
@@ -531,7 +573,13 @@ class _PelangganPickerState extends ConsumerState<PelangganPicker> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            subtitle: Text('${p.nik} · ${p.unit}'),
+                            subtitle: Text(
+                              p.idPos != null
+                                  ? 'Nonanggota · ${p.unit}'
+                                  : p.tunai
+                                  ? 'Pelanggan umum'
+                                  : 'Anggota · ${p.nik} · ${p.unit}',
+                            ),
                             trailing: p.tunai
                                 ? const StatePill(text: 'TUNAI')
                                 : const Icon(Icons.chevron_right),
