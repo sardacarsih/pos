@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hitungGrading, type Aturan } from './tbs';
+import { hitungGrading, jumlah, rekapHarian, type Aturan, type Nota } from './tbs';
 
 // Parameter default Excel KSK: kategori, nama, ambang, faktor %.
 const aturan: Aturan[] = ([[1, 'UN RIPE', 0, 50], [2, 'UNDER RIPE', 3, 50], [3, 'RIPE', 0, 0], [4, 'OVER RIPE', 5, 25],
@@ -69,5 +69,23 @@ describe('hitungGrading', () => {
 
   it('0,5 dibulatkan menjauhi nol', () => {
     expect(hitungGrading(aturan, 100, 100, 1000, 1, { 1: 1 }).baris[0].denda_kg).toBe(10);
+  });
+});
+
+describe('rekap laporan TBS', () => {
+  const n = (id: number, tanggal: string, total: number, tgl_bayar: string | null = null) =>
+    ({ id, tanggal, tbs_kg: total + 10, potongan_kg: 10, netto_kg: total, total, tgl_bayar }) as Nota;
+  const nota = [n(1, '2026-12-02', 100, '2026-12-03'), n(2, '2026-12-01', 50), n(3, '2026-12-02', 30)];
+
+  it('mengelompokkan per tanggal, urut, dengan total dibayar', () => {
+    expect(rekapHarian(nota)).toEqual([
+      { tanggal: '2026-12-01', nota: 1, tbs_kg: 60, potongan_kg: 10, netto_kg: 50, total: 50, dibayar: 0 },
+      { tanggal: '2026-12-02', nota: 2, tbs_kg: 150, potongan_kg: 20, netto_kg: 130, total: 130, dibayar: 100 },
+    ]);
+  });
+
+  it('jumlah semua nota', () => {
+    expect(jumlah(nota)).toEqual({ tanggal: '', nota: 3, tbs_kg: 210, potongan_kg: 30, netto_kg: 180, total: 180, dibayar: 100 });
+    expect(jumlah([]).nota).toBe(0);
   });
 });

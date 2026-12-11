@@ -2,6 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import X from '@lucide/svelte/icons/x';
   import Banknote from '@lucide/svelte/icons/banknote';
+  import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Plus from '@lucide/svelte/icons/plus';
   import Printer from '@lucide/svelte/icons/printer';
@@ -11,7 +12,7 @@
   import { api, ApiError, query } from './api';
   import { rpBeli } from './pembelian';
   import NotaTbs from './NotaTbs.svelte';
-  import { angka, hitungGrading, RIPE, type Aturan, type Divisi, type Kendaraan, type Nota } from './tbs';
+  import { angka, exportLaporanTbs, hitungGrading, jumlah, rekapHarian, RIPE, type Aturan, type Divisi, type Kendaraan, type Nota } from './tbs';
   import type { User } from './types';
   import './pembelian.css';
 
@@ -21,6 +22,7 @@
   const tabs = [
     { id: 'nota', label: 'Nota TBS' },
     { id: 'bayar', label: 'Pembayaran KAS' },
+    { id: 'laporan', label: 'Laporan' },
     { id: 'divisi', label: 'Divisi' },
     { id: 'kendaraan', label: 'Kendaraan' },
     { id: 'aturan', label: 'Aturan grading' },
@@ -280,6 +282,22 @@
     bayarDaftar = (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query(bayarFilter), opsi())).nota;
   }
 
+  // Laporan: harian = rincian nota satu tanggal; bulanan = rekap per tanggal nota.
+  let lJenis: 'harian' | 'bulanan' = 'harian';
+  let lTanggal = hariIni();
+  let lBulan = hariIni().slice(0, 7);
+  let laporan: { jenis: 'harian' | 'bulanan'; periode: string; nota: Nota[] } | null = null;
+  let filterLaporan: HTMLButtonElement;
+  const akhirBulan = (b: string) => { const [y, m] = b.split('-').map(Number); return `${b}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+  $: judulLaporan = laporan ? `LAPORAN ${laporan.jenis.toUpperCase()} TBS SWADAYA — ${KEBUN} — ${laporan.jenis === 'harian' ? 'TANGGAL' : 'BULAN'} ${laporan.periode}` : '';
+  $: totalLaporan = jumlah(laporan?.nota ?? []);
+
+  async function muatLaporan() {
+    const jenis = lJenis, periode = jenis === 'harian' ? lTanggal : lBulan;
+    const [dari, sampai] = jenis === 'harian' ? [periode, periode] : [`${periode}-01`, akhirBulan(periode)];
+    laporan = { jenis, periode, nota: (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai }), opsi())).nota };
+  }
+
   function bayar(n: Nota) {
     if (!akunTbs) { beriTahu('Pilih akun kas TBS.', true); pilihanKas.focus(); return; }
     if (!validasiKolom(tanggalBayar)) return;
@@ -507,6 +525,53 @@
           <td class="beli-angka"><strong>{rpBeli(totalBayar)}</strong></td><td colspan="2"></td></tr></tfoot>
       </table></div>
     </div>
+  </div>
+
+  <!-- ===== Laporan ===== -->
+  <div class="panel beli-panel" id="tbs-panel-laporan" role="tabpanel" aria-labelledby="tbs-tab-laporan" hidden={tab !== 'laporan'}>
+    <h2 class="no-print">Laporan TBS Swadaya</h2>
+    <p class="tbs-muted no-print">Menurut tanggal nota, termasuk nota yang belum dibayar. Harian: rincian per nota. Bulanan: rekap per tanggal.</p>
+    <form novalidate class="beli-filter tbs-filter no-print" on:submit|preventDefault={(event) => kirim(event, () => jalan(muatLaporan))}>
+      <label>Jenis <select bind:value={lJenis}><option value="harian">Harian</option><option value="bulanan">Bulanan</option></select></label>
+      {#if lJenis === 'harian'}<label>Tanggal <input type="date" required max={hariIni()} bind:value={lTanggal} /></label>
+      {:else}<label>Bulan <input type="month" required max={hariIni().slice(0, 7)} bind:value={lBulan} /></label>{/if}
+      <button class="primary" type="submit" disabled={sibuk} bind:this={filterLaporan}>Tampilkan</button>
+      <button class="secondary tbs-ikon" type="button" disabled={!laporan?.nota.length} on:click={() => window.print()}><Printer size={18} aria-hidden="true" />Cetak</button>
+      <button class="secondary tbs-ikon" type="button" disabled={!laporan?.nota.length || sibuk}
+        on:click={() => laporan && void jalan(() => exportLaporanTbs(laporan!.jenis, laporan!.periode, judulLaporan, laporan!.nota))}><FileSpreadsheet size={18} aria-hidden="true" />Ekspor Excel</button>
+    </form>
+    {#if laporan}
+    <div class:cetak-tbs={!lihat} class="tbs-daftar">
+      <h3 class="tbs-judul-cetak">{judulLaporan}</h3>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Area tabel dapat digulir dengan keyboard.) -->
+      <div class="beli-gulir" role="region" aria-label="Laporan TBS" tabindex="0"><table class="beli-tabel">
+        {#if laporan.jenis === 'harian'}
+        <caption>Laporan harian {laporan.periode}</caption>
+        <thead><tr><th>No</th><th>Nomor</th><th>Divisi</th><th>Kendaraan</th><th>SPB</th><th class="beli-angka">TBS (kg)</th><th class="beli-angka">Potongan</th>
+          <th class="beli-angka">Netto (kg)</th><th class="beli-angka">Harga</th><th class="beli-angka">Total</th><th>Status</th></tr></thead>
+        <tbody>{#each laporan.nota as n, i (n.id)}
+          <tr><td>{i + 1}</td><th scope="row">{n.nomor}</th><td>{n.divisi_nama}</td><td>{n.no_kendaraan ?? '—'}</td><td>{n.no_spb ?? '—'}</td>
+            <td class="beli-angka">{angka(n.tbs_kg)}</td><td class="beli-angka">{angka(n.potongan_kg)}</td><td class="beli-angka">{angka(n.netto_kg)}</td>
+            <td class="beli-angka">{rpBeli(n.harga)}</td><td class="beli-angka">{rpBeli(n.total)}</td><td>{n.tgl_bayar ? 'dibayar ' + n.tgl_bayar : 'belum'}</td></tr>
+        {:else}<tr><td class="beli-kosong" colspan="11">Tidak ada nota.</td></tr>{/each}</tbody>
+        <tfoot><tr><th colspan="5" scope="row">Total ({totalLaporan.nota} nota)</th><td class="beli-angka">{angka(totalLaporan.tbs_kg)}</td>
+          <td class="beli-angka">{angka(totalLaporan.potongan_kg)}</td><td class="beli-angka">{angka(totalLaporan.netto_kg)}</td><td></td>
+          <td class="beli-angka"><strong>{rpBeli(totalLaporan.total)}</strong></td><td></td></tr></tfoot>
+        {:else}
+        <caption>Laporan bulanan {laporan.periode}</caption>
+        <thead><tr><th>Tanggal</th><th class="beli-angka">Jumlah nota</th><th class="beli-angka">TBS (kg)</th><th class="beli-angka">Potongan</th>
+          <th class="beli-angka">Netto (kg)</th><th class="beli-angka">Total</th><th class="beli-angka">Sudah dibayar</th></tr></thead>
+        <tbody>{#each rekapHarian(laporan.nota) as r (r.tanggal)}
+          <tr><th scope="row">{r.tanggal}</th><td class="beli-angka">{r.nota}</td><td class="beli-angka">{angka(r.tbs_kg)}</td><td class="beli-angka">{angka(r.potongan_kg)}</td>
+            <td class="beli-angka">{angka(r.netto_kg)}</td><td class="beli-angka">{rpBeli(r.total)}</td><td class="beli-angka">{rpBeli(r.dibayar)}</td></tr>
+        {:else}<tr><td class="beli-kosong" colspan="7">Tidak ada nota.</td></tr>{/each}</tbody>
+        <tfoot><tr><th scope="row">Total</th><td class="beli-angka">{totalLaporan.nota}</td><td class="beli-angka">{angka(totalLaporan.tbs_kg)}</td>
+          <td class="beli-angka">{angka(totalLaporan.potongan_kg)}</td><td class="beli-angka">{angka(totalLaporan.netto_kg)}</td>
+          <td class="beli-angka"><strong>{rpBeli(totalLaporan.total)}</strong></td><td class="beli-angka">{rpBeli(totalLaporan.dibayar)}</td></tr></tfoot>
+        {/if}
+      </table></div>
+    </div>
+    {/if}
   </div>
 
   <!-- ===== Divisi ===== -->

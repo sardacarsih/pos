@@ -73,3 +73,52 @@ export function hitungGrading(aturan: Aturan[], target: number, janjangTiket: nu
 /** Format angka gaya nota (titik ribuan, koma desimal). */
 export const angka = (n: number, desimal = 0) =>
   new Intl.NumberFormat('id-ID', { minimumFractionDigits: desimal, maximumFractionDigits: desimal }).format(n);
+
+/** Satu baris rekap (per tanggal, atau total). `dibayar` = total rupiah nota yang sudah dibayar. */
+export interface RekapTbs { tanggal: string; nota: number; tbs_kg: number; potongan_kg: number; netto_kg: number; total: number; dibayar: number }
+
+export function jumlah(nota: Nota[], tanggal = ''): RekapTbs {
+  const r: RekapTbs = { tanggal, nota: nota.length, tbs_kg: 0, potongan_kg: 0, netto_kg: 0, total: 0, dibayar: 0 };
+  for (const n of nota) {
+    r.tbs_kg += n.tbs_kg; r.potongan_kg += n.potongan_kg; r.netto_kg += n.netto_kg; r.total += n.total;
+    if (n.tgl_bayar) r.dibayar += n.total;
+  }
+  return r;
+}
+
+/** Rekap per tanggal nota, urut tanggal (laporan bulanan). */
+export function rekapHarian(nota: Nota[]): RekapTbs[] {
+  const per = new Map<string, Nota[]>();
+  for (const n of nota) per.set(n.tanggal, [...(per.get(n.tanggal) ?? []), n]);
+  return [...per.keys()].sort().map(t => jumlah(per.get(t)!, t));
+}
+
+/** Unduh laporan TBS sebagai .xlsx: harian = rincian per nota, bulanan = rekap per tanggal. */
+export async function exportLaporanTbs(jenis: 'harian' | 'bulanan', periode: string, judul: string, nota: Nota[]) {
+  const [ExcelJS, { saveWorkbook }] = await Promise.all([import('exceljs'), import('./tagihanExport')]);
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Kopkar Kusuma Lestari';
+  const sheet = wb.addWorksheet(jenis === 'harian' ? 'Harian' : 'Bulanan');
+  sheet.addRow([judul]).font = { bold: true };
+  sheet.addRow([]);
+  const t = jumlah(nota);
+  let angkaDari: number;
+  if (jenis === 'harian') {
+    sheet.addRow(['NO', 'NOMOR', 'TANGGAL', 'DIVISI', 'KENDARAAN', 'NO. SPB', 'TBS (KG)', 'POTONGAN (KG)', 'NETTO (KG)', 'HARGA', 'TOTAL', 'STATUS']);
+    nota.forEach((n, i) => sheet.addRow([i + 1, n.nomor, n.tanggal, n.divisi_nama, n.no_kendaraan ?? '', n.no_spb ?? '',
+      n.tbs_kg, n.potongan_kg, n.netto_kg, n.harga, n.total, n.tgl_bayar ? `Dibayar ${n.tgl_bayar}` : 'Belum']));
+    sheet.addRow(['TOTAL', `${t.nota} nota`, '', '', '', '', t.tbs_kg, t.potongan_kg, t.netto_kg, '', t.total, '']);
+    angkaDari = 7;
+    sheet.columns.forEach((c, i) => { c.width = [5, 12, 11, 22, 12, 14][i] ?? 14; });
+  } else {
+    sheet.addRow(['TANGGAL', 'JUMLAH NOTA', 'TBS (KG)', 'POTONGAN (KG)', 'NETTO (KG)', 'TOTAL', 'SUDAH DIBAYAR']);
+    for (const r of rekapHarian(nota)) sheet.addRow([r.tanggal, r.nota, r.tbs_kg, r.potongan_kg, r.netto_kg, r.total, r.dibayar]);
+    sheet.addRow(['TOTAL', t.nota, t.tbs_kg, t.potongan_kg, t.netto_kg, t.total, t.dibayar]);
+    angkaDari = 2;
+    sheet.columns.forEach(c => { c.width = 16; });
+  }
+  sheet.getRow(3).font = { bold: true };
+  sheet.lastRow!.font = { bold: true };
+  for (let k = angkaDari; k <= sheet.columnCount; k++) sheet.getColumn(k).numFmt = '#,##0';
+  await saveWorkbook(wb, `laporan-tbs-${jenis}-${periode}.xlsx`);
+}

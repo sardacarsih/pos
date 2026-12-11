@@ -28,6 +28,7 @@ Sebelum membayar nota pertama, catat uang modal yang diserahkan ke kas TBS lewat
 | 4 | Periksa dan cetak nota | Nota TBS → ikon cetak | Admin |
 | 5 | Bayar divisi dari kas TBS | TBS Swadaya → **Pembayaran KAS** | Admin/kasir |
 | 6 | Cocokkan buku kas | **Kas & Bank** → Buku Kas / Bank | Admin |
+| 7 | Laporan harian / bulanan | TBS Swadaya → **Laporan** | Admin |
 
 Buka menu lewat sidebar: **Anggota & keuangan → TBS Swadaya**.
 
@@ -163,6 +164,15 @@ Nota yang **sudah dibayar dikunci**, sehingga tidak bisa diubah atau dihapus. Ji
 Batal bayar **tidak menghapus** catatan kas lama. Sistem menambah mutasi koreksi (kas masuk) dengan nominal yang sama, jadi jejak audit tetap lengkap. Pembayaran ulang mendapat referensi baru (`TBS-<nomor>-2`, `-3`, dan seterusnya).
 
 Batal bayar hanya bisa dilakukan jika periode tanggal bayarnya masih terbuka.
+
+## 8. Laporan harian dan bulanan
+
+Buka TBS Swadaya → tab **Laporan**. Pilih **Jenis**, lalu tanggal atau bulannya, dan klik **Tampilkan**.
+
+- **Harian**: rincian per nota pada tanggal itu, berisi nomor, divisi, kendaraan, SPB, TBS, potongan, netto, harga, total dan status bayar, ditutup baris total.
+- **Bulanan**: satu baris per tanggal dalam bulan itu, berisi jumlah nota, TBS, potongan, netto, total, dan yang sudah dibayar, ditutup total bulan.
+
+Laporan menyaring menurut **tanggal nota** dan memuat nota yang belum dibayar. **Cetak** mencetak tabel dengan judul laporan. **Ekspor Excel** mengunduh file `.xlsx` dengan isi yang sama.
 
 ## Checklist harian
 
