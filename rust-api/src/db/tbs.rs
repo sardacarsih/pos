@@ -542,6 +542,15 @@ mod tests {
     }
 
     #[test]
+    fn sama_dengan_grading_xlsx_pks_ksk() {
+        let jj = [(1, 1), (2, 5), (4, 7), (5, 1), (6, 1), (7, 7), (8, 17)];
+        let h = hitung(&ksk(), 125, 125, 6000, 1, &jj).unwrap();
+        let d: Vec<_> = h.baris.iter().map(|b| (b.janjang, b.denda_kg)).collect();
+        assert_eq!(d, [(1, 20), (5, 30), (103, 0), (7, 10), (1, 50), (1, 20), (7, 20), (17, 10)]);
+        assert_eq!((h.potongan_kg, h.potongan_persen, h.netto_kg), (160, 2.6667, 5840));
+    }
+
+    #[test]
     fn ripe_dari_janjang_tiket_dan_catatan_sampel() {
         let h = hitung(&ksk(), 125, 100, 1000, 1, &[(1, 10), (8, 50)]).unwrap();
         assert_eq!((h.baris[2].janjang, h.sampel_aktual), (90, 100));
