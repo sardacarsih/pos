@@ -3,7 +3,7 @@ export interface ComparisonReport { periode: number; remise: number; dari: strin
 
 const periodName = (remise: number) => ['', 'remise-1', 'remise-2', 'bulanan'][remise] || String(remise);
 
-async function saveWorkbook(workbook: { xlsx: { writeBuffer(): Promise<ArrayBuffer | Uint8Array | Buffer | unknown> } }, filename: string) {
+export async function saveWorkbook(workbook: { xlsx: { writeBuffer(): Promise<ArrayBuffer | Uint8Array | Buffer | unknown> } }, filename: string) {
   const bytes = (await workbook.xlsx.writeBuffer()) as BlobPart;
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const link = document.createElement('a'); link.href = url; link.download = filename;
