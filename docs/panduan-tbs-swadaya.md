@@ -76,7 +76,7 @@ Perubahan aturan hanya berlaku untuk nota yang **disimpan sesudahnya**. Nota lam
 
 Lalu buka tab **Kendaraan** → klik **Tambah kendaraan**. Isi **No. polisi**, misalnya `DT 20 FKK`, dan **Driver default** (boleh kosong), lalu **Simpan**. No. polisi disimpan dalam huruf besar dan tidak boleh dobel.
 
-Divisi dan kendaraan nonaktif tidak muncul di pilihan saat input nota. Untuk mengubah data, klik ikon pensil di barisnya. Nota lama tidak ikut berubah: kode divisi dan no. kendaraan disalin ke nota saat nota disimpan.
+Divisi dan kendaraan nonaktif tidak muncul di pilihan saat input nota. No. kendaraan tetap boleh diketik bebas; no. polisi yang belum terdaftar tidak otomatis masuk daftar Kendaraan. Untuk mengubah data, klik ikon pensil di barisnya. Nota lama tidak ikut berubah: kode divisi dan no. kendaraan disalin ke nota saat nota disimpan.
 
 ## 3. Input nota timbang dan grading
 
@@ -88,8 +88,8 @@ Buka tab **Nota TBS** → klik **Input nota**, lalu isi data dari tiket timbang 
 | Kebun | sesuai tiket | FAJAR BALAI MANDIRI |
 | Tanggal | tanggal timbang (tidak boleh melewati hari ini) | 11/12/2026 |
 | Jam timbang | jam masuk | 16:38 |
-| No. kendaraan | pilih dari daftar kendaraan | DT 20 FKK |
-| Nama driver | terisi dari driver default kendaraan; ubah jika berbeda di tiket | DRIVER FBM |
+| No. kendaraan | pilih dari daftar kendaraan atau ketik no. polisi (boleh yang belum terdaftar) | DT 20 FKK |
+| Nama driver | terisi dari driver default bila no. polisi ada di daftar; ubah jika berbeda di tiket | DRIVER FBM |
 | No. SPB | nomor surat pengantar buah; wajib, disimpan huruf besar, dan satu nomor hanya boleh dipakai satu nota | SPB-0001 |
 | Janjang tiket timbang | jumlah janjang di tiket | 125 |
 | Total TBS (kg) | berat netto tiket timbang | 6000 |

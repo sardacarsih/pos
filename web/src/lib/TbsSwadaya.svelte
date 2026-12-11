@@ -197,6 +197,7 @@
 
   async function baru(event: MouseEvent) {
     pembukaNota = event.currentTarget as HTMLElement;
+    driverOtomatis = '';
     form = { divisi_id: '', kebun: KEBUN, tanggal: hariIni(), jam: '', driver: '', no_kendaraan: '', no_spb: '',
       janjang_tiket: undefined, tbs_kg: undefined, harga: daftar.at(-1)?.harga, janjang: {} };
     kunci = crypto.randomUUID();
@@ -208,6 +209,7 @@
     const asal = event.currentTarget as HTMLElement;
     await jalan(async () => {
       const d = await api<Nota>(`/admin/tbs/nota/${n.id}`, opsi());
+      driverOtomatis = '';
       form = { id: d.id, divisi_id: d.divisi_id, kebun: d.kebun, tanggal: d.tanggal, jam: d.jam ?? '',
         driver: d.driver ?? '', no_kendaraan: d.no_kendaraan ?? '', no_spb: d.no_spb ?? '', sampelNota: d.sampel, tbs_kg: d.tbs_kg, harga: d.harga,
         janjang_tiket: d.janjang_tiket ?? undefined, janjang: Object.fromEntries((d.grading ?? []).map(b => [b.kategori, b.janjang])) };
@@ -216,9 +218,14 @@
     if (!toast?.galat && tab === 'nota' && form?.id === n.id) pilihanDivisi.focus();
   }
 
+  // No. kendaraan boleh diketik bebas; bila cocok dengan master, isi driver default
+  // tanpa menimpa driver yang sudah diketik petugas.
+  let driverOtomatis = '';
   function pilihKendaraan() {
-    const k = kendaraan.find(x => x.no_polisi === form?.no_kendaraan);
-    if (form && k?.driver) form.driver = k.driver;
+    if (!form) return;
+    const np = form.no_kendaraan.trim().toUpperCase();
+    const k = kendaraanAktif.find(x => x.no_polisi === np);
+    if (k?.driver && (!form.driver.trim() || form.driver === driverOtomatis)) form.driver = driverOtomatis = k.driver;
   }
 
   function simpan() {
@@ -226,7 +233,7 @@
     if (!f) return;
     if (pratinjau?.galat) { beriTahu(pratinjau.galat, true); return; }
     const body = { divisi_id: f.divisi_id, kebun: f.kebun, tanggal: f.tanggal, jam: f.jam,
-      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan, no_spb: f.no_spb.trim(), sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
+      driver: f.driver.trim(), no_kendaraan: f.no_kendaraan.trim(), no_spb: f.no_spb.trim(), sampel: targetNota, janjang_tiket: f.janjang_tiket, tbs_kg: f.tbs_kg, harga: f.harga,
       janjang: aturan.filter(a => a.kategori !== RIPE).map(a => ({ kategori: a.kategori, janjang: f.janjang[a.kategori] })) };
     void jalan(async () => {
       let id = f.id;
@@ -419,9 +426,9 @@
   <div class="panel beli-panel" id="tbs-panel-nota" role="tabpanel" aria-labelledby="tbs-tab-nota" hidden={tab !== 'nota'}>
     <header class="beli-baris-judul">
       <h2>Nota timbang &amp; grading</h2>
-      <button class="primary tbs-ikon" type="button" disabled={sibuk || !targetSampel || !divisiAktif.length || !kendaraanAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
+      <button class="primary tbs-ikon" type="button" disabled={sibuk || !targetSampel || !divisiAktif.length} bind:this={notaBaru} on:click={baru}><Plus size={18} aria-hidden="true" />Input nota</button>
     </header>
-    {#if !divisiAktif.length || !kendaraanAktif.length}<p class="tbs-muted">Tambahkan divisi dan kendaraan di tab Divisi dan Kendaraan terlebih dahulu.</p>{/if}
+    {#if !divisiAktif.length}<p class="tbs-muted">Tambahkan divisi di tab Divisi terlebih dahulu.</p>{/if}
 
     {#if form}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Menangani pintasan dari kontrol di dalam formulir.) -->
@@ -431,8 +438,9 @@
         <label>Kebun <input maxlength="100" required bind:value={form.kebun} /></label>
         <label>Tanggal <input type="date" required max={hariIni()} bind:value={form.tanggal} /></label>
         <label>Jam timbang <input type="time" required bind:value={form.jam} /></label>
-        <label>No. kendaraan <select required bind:value={form.no_kendaraan} on:change={pilihKendaraan}>
-          <option value="">Pilih</option>{#each kendaraanAktif as k (k.id)}<option value={k.no_polisi}>{k.no_polisi}{k.driver ? ' — ' + k.driver : ''}</option>{/each}</select></label>
+        <label>No. kendaraan <input list="tbs-kendaraan" maxlength="20" required autocomplete="off" placeholder="Pilih atau ketik"
+          bind:value={form.no_kendaraan} on:input={pilihKendaraan} /></label>
+        <datalist id="tbs-kendaraan">{#each kendaraanAktif as k (k.id)}<option value={k.no_polisi}>{k.driver ?? ''}</option>{/each}</datalist>
         <label>Nama driver <input maxlength="60" required bind:value={form.driver} /></label>
         <label>No. SPB <input maxlength="30" required bind:value={form.no_spb} /></label>
         <label>Janjang tiket timbang <input type="number" min="1" max="9999999" step="1" required bind:value={form.janjang_tiket} /></label>

@@ -130,9 +130,15 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
         jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()), no_spb: Some("spb-001".into()),
         sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(1, 0), jj(2, 6), jj(4, 8), jj(5, 0), jj(6, 0), jj(7, 8), jj(8, 0)],
     };
-    // Kendaraan nonaktif ditolak; setelah diaktifkan nota tersimpan dengan DISIVI = kode divisi.
-    assert!(tbs::buat_nota(&c, &u, &key(), &nota).unwrap_err().to_string().contains("Kendaraan"));
-    tbs::simpan_kendaraan(&c, Some(kd), &kr(true)).unwrap();
+    // No. kendaraan boleh di luar master (kendaraan ini masih nonaktif); disimpan huruf besar.
+    tbs::simpan_kendaraan(&c, Some(kd), &kr(false)).unwrap();
+    nota.no_kendaraan = Some(" kb 1 bebas ".into());
+    nota.no_spb = Some("spb-bebas".into());
+    let bebas: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    assert_eq!(tbs::detail_nota(&c, bebas).unwrap()["no_kendaraan"], "KB 1 BEBAS");
+    tbs::hapus_nota(&c, bebas).unwrap();
+    nota.no_kendaraan = Some("KH 8954 SD".into());
+    nota.no_spb = Some("spb-001".into());
     let id: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
     let d = tbs::detail_nota(&c, id).unwrap();
     assert_eq!((d["disivi"].as_str(), d["divisi_nama"].as_str()), (Some("KKL-01"), Some("Divisi A")));
