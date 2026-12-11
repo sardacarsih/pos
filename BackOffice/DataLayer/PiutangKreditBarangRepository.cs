@@ -17,7 +17,7 @@ namespace BackOffice.DataLayer
         {
             List<DTOPOS_KREDIT_PENJUALAN_MASTER> Master = new();
 
-            string query = "SELECT NO_TRANSAKSI,TANGGAL,NIK,NAMA_PELANGGAN,STATUS,UNIT_KERJA,TOTAL,TENOR,ANGSURAN FROM POS_PENJUALAN WHERE TENOR>1 AND ISLUNAS='T'";
+            string query = "SELECT NO_TRANSAKSI,TANGGAL,NIK,NAMA_PELANGGAN,STATUS,UNIT_KERJA,TOTAL,TENOR,ANGSURAN FROM POS_PENJUALAN WHERE TENOR>1 AND ISLUNAS='T' AND (KET_BAYAR IS NULL OR KET_BAYAR <> 'PIUTANG')";
 
             using (OracleConnection connection = new(_connectionString))
             {
