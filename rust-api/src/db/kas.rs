@@ -330,7 +330,7 @@ pub struct TarikReq {
 
 /// (sumber, SQL nilai seharusnya per REF: REF, TANGGAL, AKUN, NILAI bertanda (+masuk/-keluar), KETERANGAN).
 /// :kas/:bank = akun default, :dari/:sampai = rentang.
-const SUMBER: [(&str, &str); 3] = [
+const SUMBER: [(&str, &str); 4] = [
     (
         // Penjualan tunai digabung per hari agar buku kas tidak berisi ratusan baris per hari.
         "PENJUALAN",
@@ -352,6 +352,15 @@ const SUMBER: [(&str, &str); 3] = [
          FROM FIN_PINJAMAN WHERE TANGGAL >= :dari AND TANGGAL < :sampai + 1
          GROUP BY NO_TRANSAKSI, TRUNC(TANGGAL)",
     ),
+    (
+        // REF per pembayaran (bayar ulang setelah batal = REF baru), agar akun mutasi lama tidak dipakai ulang.
+        // Pembayaran pertama tetap 'TBS-<id>' supaya cocok dengan mutasi yang sudah ada.
+        "TBS",
+        "SELECT 'TBS-' || n.ID || CASE WHEN NVL(n.BAYAR_KE, 1) > 1 THEN '-' || n.BAYAR_KE END REF, n.TGL_BAYAR TGL, NVL(n.AKUN_ID, :kas) AKUN, -n.TOTAL NILAI,
+                SUBSTR('Bayar TBS-' || LPAD(n.ID, 6, '0') || ' ' || p.NAMA, 1, 250) KET
+         FROM MOB_TBS_NOTA n JOIN MOB_TBS_PETANI p ON p.ID=n.PETANI_ID
+         WHERE n.TGL_BAYAR BETWEEN :dari AND :sampai",
+    ),
 ];
 
 /// Idempoten: hanya selisih yang disisipkan, jadi transaksi sumber yang diedit/dihapus menghasilkan baris koreksi.
@@ -364,7 +373,12 @@ pub fn tarik(c: &Connection, u: &Operator, p: &TarikReq) -> AppResult<Value> {
     }
     faktur::cek_periode(c, p.dari)?;
     faktur::cek_periode(c, p.sampai)?;
-    transaksi(c, || {
+    transaksi(c, || tarik_isi(c, u, p, None))
+}
+
+/// Isi `tarik` tanpa commit; `hanya` membatasi ke satu sumber (dipakai modul asal di transaksinya sendiri).
+pub(super) fn tarik_isi(c: &Connection, u: &Operator, p: &TarikReq, hanya: Option<&str>) -> AppResult<Value> {
+    {
         // Mengunci akun default sekaligus menyerialkan tarik paralel.
         let mut kas = None;
         let mut bank = None;
@@ -375,11 +389,12 @@ pub fn tarik(c: &Connection, u: &Operator, p: &TarikReq) -> AppResult<Value> {
                 _ => bank = Some(r.get::<_, i64>(0)?),
             }
         }
-        let (Some(kas), Some(bank)) = (kas, bank) else {
+        // TBS membawa akunnya sendiri; sumber lain butuh akun default.
+        if hanya != Some("TBS") && (kas.is_none() || bank.is_none()) {
             return Err(AppError::rule("AKUN_DEFAULT", "Tetapkan akun default KAS dan BANK terlebih dahulu"));
-        };
+        }
         let mut hasil = serde_json::Map::new();
-        for (sumber, seharusnya) in SUMBER {
+        for (sumber, seharusnya) in SUMBER.into_iter().filter(|(s, _)| hanya.is_none_or(|h| h == *s)) {
             let sql = format!(
                 "INSERT INTO MOB_KAS_MUTASI (AKUN_ID,TANGGAL,ARAH,NOMINAL,KETERANGAN,SUMBER,REF,USER_ID,USER_NAMA)
                  SELECT NVL(x.AKUN,e.AKUN), NVL(x.TGL,e.TGL), CASE WHEN d.SELISIH > 0 THEN 'M' ELSE 'K' END, ABS(d.SELISIH),
@@ -396,15 +411,14 @@ pub fn tarik(c: &Connection, u: &Operator, p: &TarikReq) -> AppResult<Value> {
                             GROUP BY REF) x ON x.REF=d.REF
                  WHERE d.SELISIH <> 0"
             );
-            let n = c
-                .execute_named(
-                    &sql,
-                    &[("sumber", &sumber), ("kas", &kas), ("bank", &bank), ("dari", &p.dari),
-                      ("sampai", &p.sampai), ("u", &u.id), ("un", &u.nama)],
-                )?
-                .row_count()?;
+            // Driver menolak bind yang tidak ada di SQL; tiap sumber hanya memakai sebagian dari :kas/:bank.
+            let mut ikat: Vec<(&str, &dyn oracle::sql_type::ToSql)> = vec![("sumber", &sumber), ("dari", &p.dari),
+                ("sampai", &p.sampai), ("u", &u.id), ("un", &u.nama)];
+            if seharusnya.contains(":kas") { ikat.push(("kas", &kas)); }
+            if seharusnya.contains(":bank") { ikat.push(("bank", &bank)); }
+            let n = c.execute_named(&sql, &ikat)?.row_count()?;
             hasil.insert(sumber.to_lowercase(), json!(n));
         }
         Ok(Value::Object(hasil))
-    })
+    }
 }

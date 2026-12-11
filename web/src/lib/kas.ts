@@ -1,6 +1,6 @@
 // Modul Kas & Bank: tipe dan logika murni (validasi isian, label). Tanpa DOM.
 export type JenisAkun = 'KAS' | 'BANK';
-export type Sumber = 'PENJUALAN' | 'BELI_BAYAR' | 'PINJAMAN' | 'MANUAL' | 'TRANSFER';
+export type Sumber = 'PENJUALAN' | 'BELI_BAYAR' | 'PINJAMAN' | 'MANUAL' | 'TRANSFER' | 'TBS';
 
 export interface Akun {
   id: number; kode: string; nama: string; jenis: JenisAkun; no_rekening: string | null; atas_nama: string | null;
@@ -13,7 +13,7 @@ export interface Mutasi {
 export interface Buku { saldo_awal: number; saldo_akhir: number; mutasi: Mutasi[] }
 
 export const labelSumber: Record<Sumber, string> = {
-  PENJUALAN: 'Penjualan tunai', BELI_BAYAR: 'Bayar supplier', PINJAMAN: 'Pinjaman', MANUAL: 'Manual', TRANSFER: 'Transfer'
+  PENJUALAN: 'Penjualan tunai', BELI_BAYAR: 'Bayar supplier', PINJAMAN: 'Pinjaman', MANUAL: 'Manual', TRANSFER: 'Transfer', TBS: 'Bayar TBS'
 };
 
 /** Hanya mutasi manual/transfer yang belum dibalik dan bukan pembalik yang boleh dibatalkan dari web. */

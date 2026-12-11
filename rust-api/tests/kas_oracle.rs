@@ -2,7 +2,7 @@
 use oracle::Connection;
 use pos_api::{
     auth::Role,
-    db::{self, faktur, kas, pembelian as b, user},
+    db::{self, faktur, kas, pembelian as b, tbs, user},
     error::AppError,
 };
 use uuid::Uuid;
@@ -117,4 +117,33 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
         Err(AppError::Rule { kode: "MUTASI_OTOMATIS", .. })
     ));
     assert_eq!(kas::daftar_akun(&c).unwrap()["akun"].as_array().unwrap().len(), 2);
+
+    // TBS swadaya: nota contoh POM KSK -> bayar = kas keluar sebesar total nota, batal -> koreksi.
+    let pt = tbs::simpan_petani(&c, None, &tbs::PetaniReq { kode: "KKL-01".into(), nama: "Petani A".into(), no_hp: None, aktif: true })
+        .unwrap()["id"].as_i64().unwrap();
+    let jj = |k, j| tbs::Janjang { kategori: k, janjang: j };
+    let nota = tbs::NotaReq {
+        petani_id: pt, kebun: "KOPERASI KUSUMA LESTARI".into(), disivi: Some("KKL-01".into()), tanggal: hari,
+        jam: Some("11:05".into()), driver: Some("DIKI".into()), no_kendaraan: Some("KH 8954 SD".into()),
+        sampel: 125, janjang_tiket: 180, tbs_kg: 2140, harga: 3150, janjang: vec![jj(2, 6), jj(4, 8), jj(7, 8)],
+    };
+    let id: i64 = tbs::buat_nota(&c, &u, &key(), &nota).unwrap().parse().unwrap();
+    // Total bergantung aturan grading di DB; yang diuji di sini alur kasnya.
+    let total = tbs::detail_nota(&c, id).unwrap()["total"].as_i64().unwrap();
+    let sebelum = saldo(k);
+    tbs::bayar(&c, &u, id, &tbs::BayarReq { tanggal: hari, akun_id: k }).unwrap();
+    assert_eq!(saldo(k), sebelum - total);
+    assert!(tbs::hapus_nota(&c, id).is_err());
+    assert_eq!(kas::tarik(&c, &u, &tarik).unwrap()["tbs"], 0);
+    tbs::batal_bayar(&c, &u, id).unwrap();
+    assert_eq!(saldo(k), sebelum);
+
+    // Bayar ulang di hari yang sama dari akun KAS lain: kas keluar harus di akun baru, akun lama tetap.
+    let k2 = kas::simpan_akun(&c, None, &akun("KAS-TBS", "KAS", 10_000_000, false)).unwrap()["id"].as_i64().unwrap();
+    tbs::bayar(&c, &u, id, &tbs::BayarReq { tanggal: hari, akun_id: k2 }).unwrap();
+    assert_eq!((saldo(k), saldo(k2)), (sebelum, 10_000_000 - total));
+    assert_eq!(kas::tarik(&c, &u, &tarik).unwrap()["tbs"], 0);
+    tbs::batal_bayar(&c, &u, id).unwrap();
+    assert_eq!((saldo(k), saldo(k2)), (sebelum, 10_000_000));
+    tbs::hapus_nota(&c, id).unwrap();
 }
