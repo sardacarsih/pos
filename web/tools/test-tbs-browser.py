@@ -7,6 +7,20 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+
+def jawab_konfirmasi(page, ya, teks=None):
+    """Jawab dialog konfirmasi aplikasi (KonfirmasiDialog): Batal terfokus lebih dulu; tidak = Esc."""
+    dlg = page.locator("dialog.konfirmasi")
+    expect(dlg).to_be_visible()
+    if teks:
+        expect(dlg).to_contain_text(teks)
+    expect(dlg.get_by_role("button", name="Batal", exact=True)).to_be_focused()
+    if ya:
+        dlg.locator(".tombol button").last.click()
+    else:
+        page.keyboard.press("Escape")
+    expect(dlg).to_be_hidden()
+
 # Aturan DB seed lama setelah migrasi (ambang = toleransi lama, faktor % = faktor x 100, pembulatan 10).
 SEED_LAMA = [(1, "UN RIPE", 0, 50), (2, "UNDER RIPE", 0, 20), (3, "RIPE", 0, 0), (4, "OVER RIPE", 5, 25),
              (5, "EMPTY BUNCH", 0, 50), (6, "ROTTEN", 0, 0), (7, "ABNORMAL", 0, 0), (8, "LONG STALK", 0, 0)]
@@ -231,19 +245,20 @@ def uji_alur_keyboard(page, aksi):
     kas = panel_bayar.get_by_label("Akun kas TBS")
     expect(kas).to_be_focused()
     key("ArrowDown")
-    page.once("dialog", lambda box: box.dismiss())
     bayar_nota.press("Enter")
+    jawab_konfirmasi(page, False, "Bayar tunai")
     assert "bayar" not in aksi
-    page.once("dialog", lambda box: box.accept())
+    expect(bayar_nota).to_be_focused()
     bayar_nota.press("Space")
+    jawab_konfirmasi(page, True)
     tampilkan = panel_bayar.get_by_role("button", name="Tampilkan")
     expect(tampilkan).to_be_focused()
     status.press("ArrowDown")
     tampilkan.press("Enter")
     batal_bayar = panel_bayar.get_by_role("button", name="Batal bayar TBS-000001")
     expect(batal_bayar).to_be_visible()
-    page.once("dialog", lambda box: box.accept())
     batal_bayar.press("Enter")
+    jawab_konfirmasi(page, True, "mutasi koreksi")
     expect(tampilkan).to_be_focused()
 
     bayar.press("ArrowRight")
@@ -329,8 +344,8 @@ def uji_alur_keyboard(page, aksi):
     ubah.press("Enter")
     expect(formulir.locator("caption")).to_contain_text("target 125 janjang")
     key("Escape")
-    page.once("dialog", lambda box: box.accept())
     page.get_by_role("button", name="Hapus nota TBS-000001").press("Enter")
+    jawab_konfirmasi(page, True, "akan dihapus")
     expect(page.get_by_role("tabpanel", name="Nota TBS").get_by_role("button", name="Tampilkan")).to_be_focused()
     assert aksi == ["ubah nota", "bayar", "batal bayar", "tambah divisi", "ubah divisi", "tambah kendaraan", "aturan", "hapus nota"], aksi
 

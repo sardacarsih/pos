@@ -6,13 +6,14 @@
   import Eye from '@lucide/svelte/icons/eye';
   import EyeOff from '@lucide/svelte/icons/eye-off';
   import { onMount, tick } from 'svelte';
-  import { beforeNavigate } from '$app/navigation';
+  import { beforeNavigate, goto } from '$app/navigation';
   import Persediaan from '$lib/Persediaan.svelte';
   import type { TabSedia } from '$lib/persediaan';
   import { api, ApiError, login, logout, restore, clearSession, sesiPembelianOffline } from '$lib/api';
   import Pembelian from '$lib/Pembelian.svelte';
   import Kas from '$lib/Kas.svelte';
   import TbsSwadaya from '$lib/TbsSwadaya.svelte';
+  import KonfirmasiDialog from '$lib/KonfirmasiDialog.svelte';
   import Pinjaman from '$lib/Pinjaman.svelte';
   import PinjamanSaya from '$lib/PinjamanSaya.svelte';
   import { sinkronPembelian } from '$lib/pembelianOffline';
@@ -150,18 +151,24 @@
   }
   let persediaan: Persediaan | undefined;
   let tabAwal: TabSedia = 'kartu';
-  function pilihView(tujuan: string) {
+  async function pilihView(tujuan: string) {
     if (modeLokal && tujuan !== 'pembelian') return;
     if (tujuan === 'stok' || tujuan === 'opname') { tabAwal = tujuan === 'stok' ? 'habis' : 'opname'; tujuan = 'persediaan'; }
-    if (tujuan !== view && persediaan && !persediaan.bolehKeluar()) return;
+    if (tujuan !== view && persediaan && !(await persediaan.bolehKeluar())) return;
     if (tujuan === 'pembelian' && !online && bisaBeli(user)) { bukaLokal(); return; }
     view = tujuan;
   }
-  beforeNavigate(({ willUnload, cancel }) => {
-    if (!willUnload && persediaan && !persediaan.bolehKeluar()) cancel();
+  // Navigasi harus dibatalkan seketika; bila pengguna setuju lewat dialog, navigasi diulang tanpa penjagaan.
+  let lewatiJaga = false;
+  beforeNavigate(({ willUnload, cancel, to }) => {
+    if (willUnload || lewatiJaga || !persediaan?.adaDraf()) return;
+    cancel();
+    void persediaan.bolehKeluar().then(ok => {
+      if (ok && to) { lewatiJaga = true; void goto(to.url).finally(() => { lewatiJaga = false; }); }
+    });
   });
   async function signOut() {
-    if (persediaan && !persediaan.bolehKeluar()) return;
+    if (persediaan && !(await persediaan.bolehKeluar())) return;
     password = newPassword = error = '';
     lihat = false;
     user = null; modeLokal = false; view = 'dashboard'; badge = {}; periode = null;
@@ -220,4 +227,5 @@
   </div>
   <BottomNav {menu} {view} {badge} {dark} on:pilih={(e) => pilihView(e.detail)} on:tema={toggleTheme} on:keluar={signOut}/>
 </div>{/if}
+<KonfirmasiDialog/>
 </div>

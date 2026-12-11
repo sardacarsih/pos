@@ -9,6 +9,20 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
+
+def jawab_konfirmasi(page, ya, teks=None):
+    """Jawab dialog konfirmasi aplikasi (KonfirmasiDialog): Batal terfokus lebih dulu; tidak = Esc."""
+    dlg = page.locator("dialog.konfirmasi")
+    expect(dlg).to_be_visible()
+    if teks:
+        expect(dlg).to_contain_text(teks)
+    expect(dlg.get_by_role("button", name="Batal", exact=True)).to_be_focused()
+    if ya:
+        dlg.locator(".tombol button").last.click()
+    else:
+        page.keyboard.press("Escape")
+    expect(dlg).to_be_hidden()
+
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 HARI = datetime.date.today().isoformat()
 AWAL = HARI[:4] + "-01-01"
@@ -36,7 +50,6 @@ def test_persediaan(url):
         dict(BARANG[1], stok="0", hpp="0", nilai="0", tanpa_hpp=True),
     ]
     akun = {"id": 17, "role": "ADMIN", "nama": "Admin Uji", "ganti_password": False}
-    dialog_jawab = {"aksi": "accept"}
     sesuai = [{"id": 9001, "kode": "BRG-101", "nama": "Gula Pasir", "tanggal": HARI, "qty": "5",
                "alasan": "Hitung ulang gudang", "user_nama": "Admin Uji", "balik_id": None,
                "dibalik": False, "created_at": HARI + " 08:00:00"}]
@@ -169,7 +182,6 @@ def test_persediaan(url):
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.route("**/api/v1/**", api)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
-        page.on("dialog", lambda d: d.accept() if dialog_jawab["aksi"] == "accept" else d.dismiss())
         page.goto(url, wait_until="networkidle")
         masuk(page)
 
@@ -267,6 +279,7 @@ def test_persediaan(url):
         galat_opname[0] = ('Faktor konversi satuan "DUS" berubah (12 menjadi 24); '
                            'muat ulang satuan produk ini sebelum meninjau')
         dlg.get_by_role("button", name="Simpan opname").click()
+        jawab_konfirmasi(page, True, "Dokumen SO tidak dapat dibatalkan")
         tombol_muat = dlg.get_by_role("button", name="Muat ulang satuan produk")
         expect(tombol_muat).to_be_visible()
         SATUAN[102] = [{"satuan": "DUS", "isi": 24, "barcode": "BDUS102"}]
@@ -275,6 +288,7 @@ def test_persediaan(url):
         expect(dlg.get_by_text("(1 DUS = 24 pcs)")).to_be_visible()
         expect(dlg.get_by_text("Total fisik 51 pcs")).to_be_visible()
         dlg.get_by_role("button", name="Simpan opname").click()
+        jawab_konfirmasi(page, True)
         expect(page.get_by_text("Opname SO-UJI-1 tersimpan (selisih 4).")).to_be_visible()
         opname_tulis = [t for t in tulis if t[0] == "OPNAME"]
         assert len(opname_tulis) == 2 and opname_tulis[0][1] == opname_tulis[1][1] and UUID.match(opname_tulis[0][1]), tulis
@@ -365,11 +379,11 @@ def test_persediaan(url):
         assert page.evaluate("document.activeElement.id") == "so-fisik-102-1", page.evaluate("document.activeElement.id")
 
         # Dirty-guard opname: draf belum disimpan memblokir pindah tab sampai dikonfirmasi.
-        dialog_jawab["aksi"] = "dismiss"
         kartu.click()
+        jawab_konfirmasi(page, False, "buang hitungan")
         expect(tablist.get_by_role("tab", name="Stock opname", exact=True)).to_have_attribute("aria-selected", "true")
-        dialog_jawab["aksi"] = "accept"
         kartu.click()
+        jawab_konfirmasi(page, True)
         expect(kartu).to_have_attribute("aria-selected", "true")
 
         # Pengukuran numerik 3 lebar + mode gelap: tanpa overflow halaman, strip & tabel dalam viewport.

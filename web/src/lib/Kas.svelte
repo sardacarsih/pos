@@ -9,6 +9,7 @@
   import { bisaDibatal, cekMutasi, labelSumber, permintaanMutasi, type Akun, type Buku, type IsianMutasi, type JenisAkun, type Mutasi } from './kas';
   import type { User } from './types';
   import './pembelian.css';
+  import { mintaTeks } from './konfirmasi';
 
   export let user: User;
 
@@ -113,8 +114,9 @@
     });
   }
 
-  function batal(m: Mutasi) {
-    const alasan = prompt(`Batalkan mutasi #${m.id} (${m.keterangan})?\nAlasan:`)?.trim();
+  async function batal(m: Mutasi) {
+    const alasan = await mintaTeks(`Mutasi #${m.id} (${m.keterangan}) akan dibatalkan dengan mutasi koreksi.`, 'Alasan',
+      { judul: 'Batalkan mutasi?', ok: 'Batalkan mutasi', bahaya: true });
     if (!alasan) return;
     void jalan(async () => {
       await api(`/kas/mutasi/${m.id}/batal`, { method: 'POST', body: { alasan }, headers: { 'Idempotency-Key': crypto.randomUUID() }, userId: user.id });

@@ -15,6 +15,7 @@
   import { angka, exportLaporanTbs, hitungGrading, jumlah, rekapHarian, RIPE, type Aturan, type Divisi, type Kendaraan, type Nota } from './tbs';
   import type { User } from './types';
   import './pembelian.css';
+  import { konfirmasi } from './konfirmasi';
 
   export let user: User;
 
@@ -257,8 +258,8 @@
     }, notaBaru);
   }
 
-  function hapus(n: Nota) {
-    if (!confirm(`Hapus nota ${n.nomor} (${n.divisi_nama})?`)) return;
+  async function hapus(n: Nota) {
+    if (!(await konfirmasi(`Nota ${n.nomor} (${n.divisi_nama}) akan dihapus beserta grading-nya.`, { judul: 'Hapus nota?', ok: 'Hapus', bahaya: true }))) return;
     void jalan(async () => { await api(`/admin/tbs/nota/${n.id}`, opsi({ method: 'DELETE' })); beriTahu('Nota dihapus.'); await muatNota(); await muatBayar(); }, filterNota);
   }
 
@@ -305,10 +306,10 @@
     laporan = { jenis, periode, nota: (await api<{ nota: Nota[] }>('/admin/tbs/nota' + query({ dari, sampai }), opsi())).nota };
   }
 
-  function bayar(n: Nota) {
+  async function bayar(n: Nota) {
     if (!akunTbs) { beriTahu('Pilih akun kas TBS.', true); pilihanKas.focus(); return; }
     if (!validasiKolom(tanggalBayar)) return;
-    if (!confirm(`Bayar tunai ${rpBeli(n.total)} ke ${n.divisi_nama} (${n.nomor}) tanggal ${tglBayar} dari ${namaAkunTbs}?`)) return;
+    if (!(await konfirmasi(`Bayar tunai ${rpBeli(n.total)} ke ${n.divisi_nama} (${n.nomor}) tanggal ${tglBayar} dari ${namaAkunTbs}?`, { judul: 'Bayar nota TBS', ok: 'Bayar' }))) return;
     void jalan(async () => {
       await api(`/admin/tbs/nota/${n.id}/bayar`, opsi({ method: 'POST', body: { tanggal: tglBayar, akun_id: akunTbs } }));
       beriTahu(`${n.nomor} dibayar dan diposting ke buku kas.`);
@@ -317,8 +318,8 @@
     }, filterBayar);
   }
 
-  function batalBayar(n: Nota) {
-    if (!confirm(`Batalkan pembayaran ${n.nomor}? Buku kas mendapat mutasi koreksi (kas masuk).`)) return;
+  async function batalBayar(n: Nota) {
+    if (!(await konfirmasi(`Buku kas mendapat mutasi koreksi (kas masuk) untuk ${n.nomor}.`, { judul: `Batalkan pembayaran ${n.nomor}?`, ok: 'Batalkan pembayaran', bahaya: true }))) return;
     void jalan(async () => {
       await api(`/admin/tbs/nota/${n.id}/batal-bayar`, opsi({ method: 'POST', body: {} }));
       beriTahu(`Pembayaran ${n.nomor} dibatalkan.`);

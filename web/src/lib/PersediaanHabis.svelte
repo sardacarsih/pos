@@ -5,6 +5,7 @@
   import type { Data } from './types';
   import { bedaStok, kolomHitungan, payloadHitungan, statusHitungan } from './opname';
   import type { KolomHitung, SatuanTambahan } from './opname';
+  import { konfirmasi } from './konfirmasi';
 
   interface ProdukStok {
     id: number;
@@ -75,7 +76,7 @@
     if (st.galat) { error = st.galat; return; }
     if (st.nilai === null) { error = 'Isi jumlah fisik; kolom kosong semua berarti belum dihitung. Isi 0 untuk stok fisik kosong.'; return; }
     const o = opname, total = st.nilai;
-    if (!confirm('Koreksi stok ' + o.nama + '?\nStok sistem ' + o.stok + ' → stok fisik ' + total + ' ' + o.satuan + ' (selisih ' + beda + ').\nDokumen SO tidak dapat dibatalkan dari web.')) return;
+    if (!(await konfirmasi('Stok sistem ' + o.stok + ' → stok fisik ' + total + ' ' + o.satuan + ' (selisih ' + beda + ').\nDokumen SO tidak dapat dibatalkan dari web.', { judul: 'Koreksi stok ' + o.nama + '?', ok: 'Simpan koreksi' }))) return;
     saving = true; error = ''; message = '';
     try {
       const r = await api<Data>('/admin/stok-opname', { method: 'POST', headers: { 'Idempotency-Key': opnameKey }, body: { produk_id: o.id, hitungan: payloadHitungan(kolom) } });
