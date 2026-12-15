@@ -96,7 +96,7 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
         "INSERT INTO POS_PENJUALAN VALUES ('J1',TRUNC(SYSDATE),5000,'TUNAI')",
         "INSERT INTO POS_PENJUALAN VALUES ('J2',TRUNC(SYSDATE),2500,'TUNAI')",
         "INSERT INTO POS_PENJUALAN VALUES ('J3',TRUNC(SYSDATE),9999,'KREDIT')",
-        "INSERT INTO FIN_PINJAMAN VALUES ('P1',TRUNC(SYSDATE),1000,'Budi')",
+        "INSERT INTO FIN_PINJAMAN (NO_TRANSAKSI,TANGGAL,PINJAMAN,NAMA_PELANGGAN) VALUES ('P1',TRUNC(SYSDATE),1000,'Budi')",
     ] {
         c.execute(sql, &[]).unwrap();
     }
@@ -117,6 +117,26 @@ fn kas_oracle_akun_manual_transfer_dan_tarik() {
         Err(AppError::Rule { kode: "MUTASI_OTOMATIS", .. })
     ));
     assert_eq!(kas::daftar_akun(&c).unwrap()["akun"].as_array().unwrap().len(), 2);
+
+    // Pinjaman dicairkan lewat bank; penerimaan tagihan digabung per hari per akun (pecahan dibulatkan).
+    c.execute_named(
+        "INSERT INTO FIN_PINJAMAN (NO_TRANSAKSI,TANGGAL,PINJAMAN,NAMA_PELANGGAN,AKUN_ID) VALUES ('P2',TRUNC(SYSDATE),400,'Ani',:a)",
+        &[("a", &bk)],
+    )
+    .unwrap();
+    for persepuluh in [10_000_i64, 2_505] {
+        c.execute_named(
+            "INSERT INTO FIN_TERIMA_BAYAR_LOG (PERIODE,REMISE,NIK,TANGGAL,AKUN_ID,NOMINAL) VALUES (1,1,'N1',TRUNC(SYSDATE),:a,:n/10)",
+            &[("a", &bk), ("n", &persepuluh)],
+        )
+        .unwrap();
+    }
+    c.commit().unwrap();
+    let h = kas::tarik(&c, &u, &tarik).unwrap();
+    assert_eq!((h["pinjaman"].as_u64(), h["terima"].as_u64()), (Some(1), Some(1)));
+    assert_eq!((saldo(k), saldo(bk)), (800 + 5_000, 1_251 - 400));
+    // Sumber yang tabelnya tidak ada (pembelian lama) dilewati, bukan error.
+    assert!(h["beli_lama"].is_null());
 
     // TBS swadaya: nota contoh POM KSK -> bayar = kas keluar sebesar total nota, batal -> koreksi.
     let dv = tbs::simpan_divisi(&c, None, &tbs::DivisiReq { kode: "kkl-01".into(), nama: "Divisi A".into(), no_hp: None, aktif: true })

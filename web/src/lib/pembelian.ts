@@ -17,7 +17,14 @@ export type Jenis = 'TUNAI' | 'TEMPO';
 export type Supplier = { kode: string; nama: string };
 export type SatuanBeli = { satuan: string; isi: string; barcode: string; beli?: string };
 export type BarangBeli = { id: number; kode: string; nama: string; beli: string; satuan: SatuanBeli[] };
-export type ReferensiBeli = { tanggal_server: string; supplier: Supplier[]; barang: BarangBeli[] };
+export type AkunBayar = { id: number; kode: string; nama: string; jenis: 'KAS' | 'BANK' };
+/** `akun` kosong pada katalog lama yang tersimpan offline. */
+export type ReferensiBeli = { tanggal_server: string; supplier: Supplier[]; barang: BarangBeli[]; akun?: AkunBayar[] };
+
+/** Akun yang boleh dipilih untuk metode: tunai -> KAS, transfer -> BANK, lainnya -> semua. */
+export function akunUntuk(akun: AkunBayar[], metode: Metode): AkunBayar[] {
+  return metode === 'LAINNYA' ? akun : akun.filter(a => a.jenis === (metode === 'TUNAI' ? 'KAS' : 'BANK'));
+}
 
 /** Harga beli awal per satuan: harga terakhir satuan itu, atau harga beli dasar x isi. */
 export function hargaAwalBeli(produk: BarangBeli, satuan: SatuanBeli): number {
@@ -32,7 +39,7 @@ export type BarisBeli = {
 export type DrafBeli = {
   id: string; ganti?: string; supplier_id: string; no_faktur: string; tanggal_faktur: string;
   tanggal_terima: string; jenis: Jenis; jatuh_tempo: string; uang_muka: number | undefined;
-  metode: Metode; referensi: string; baris: BarisBeli[];
+  metode: Metode; referensi: string; akun_id?: number | ''; baris: BarisBeli[];
 };
 
 export function hariJakarta(): string {
@@ -218,10 +225,12 @@ export function payloadBeli(d: DrafBeli) {
     throw new Error('Periksa tanggal jatuh tempo dan uang muka.');
   }
   const bayar = !tempo || dp > 0;
+  if (bayar && d.metode === 'LAINNYA' && !d.akun_id) throw new Error('Pilih akun kas/bank untuk metode Lainnya.');
   return {
     supplier_id: d.supplier_id, no_faktur: d.no_faktur.trim(), tanggal_faktur: d.tanggal_faktur,
     tanggal_terima: d.tanggal_terima, jenis: d.jenis, jatuh_tempo: tempo ? d.jatuh_tempo : null,
     uang_muka: tempo ? dp : 0, metode: bayar ? d.metode : null, referensi: bayar ? d.referensi.trim() || null : null,
+    akun_id: bayar && d.akun_id ? d.akun_id : null,
     baris: d.baris.map(b => ({
       product_id: b.product_id, satuan: b.satuan, isi: b.isi, qty: angkaQty(b.qty)!,
       harga: b.harga!, potongan: b.potongan ?? 0

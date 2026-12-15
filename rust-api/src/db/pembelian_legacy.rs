@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Alasan, MAKS_RUPIAH, Metode, Operator, dec, faktur, opt, referensi_bayar, tm, tulis, wajib,
+    super::kas, Alasan, MAKS_RUPIAH, Metode, Operator, dec, faktur, opt, referensi_bayar, tm, tulis, wajib,
 };
 use crate::{
     auth::Role,
@@ -102,6 +102,9 @@ pub struct BayarLama {
     pub metode: Metode,
     pub referensi: Option<String>,
     pub nominal: String,
+    /// Akun kas/bank; wajib bila metode LAINNYA, kosong = akun default sesuai metode.
+    #[serde(default)]
+    pub akun_id: Option<i64>,
 }
 
 fn admin(u: &Operator) -> AppResult<()> {
@@ -357,21 +360,24 @@ fn entri(
 ) -> AppResult<String> {
     let referensi = referensi_bayar(p.referensi.as_deref())?;
     let metode = p.metode.kode();
+    let akun = kas::akun_bayar(c, p.akun_id, Some(metode))?;
+    faktur::cek_periode(c, p.tanggal)?;
     let balik_id = balik.map(|b| b.0);
     let alasan = balik.map(|b| b.1);
     let stmt = c.execute_named(
         "INSERT INTO MOB_BELI_LAMA_BAYAR
-         (NO_TRANSAKSI,TANGGAL,METODE,REFERENSI,SEN,BALIK_ID,ALASAN,USER_ID,USER_NAMA)
-         VALUES (:no,:tgl,:metode,:ref_bukti,:sen,:balik,:alasan,:operator_id,:nama) RETURNING ID INTO :id",
+         (NO_TRANSAKSI,TANGGAL,METODE,REFERENSI,SEN,BALIK_ID,ALASAN,USER_ID,USER_NAMA,AKUN_ID)
+         VALUES (:no,:tgl,:metode,:ref_bukti,:sen,:balik,:alasan,:operator_id,:nama,:akun) RETURNING ID INTO :id",
         &[("no", &no), ("tgl", &p.tanggal), ("metode", &metode), ("ref_bukti", &referensi),
           ("sen", &sen), ("balik", &balik_id), ("alasan", &alasan), ("operator_id", &u.id),
-          ("nama", &u.nama), ("id", &None::<i64>)],
+          ("nama", &u.nama), ("akun", &akun), ("id", &None::<i64>)],
     )?;
     let id: i64 = stmt
         .returned_values("id")?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::Internal("Oracle tidak mengembalikan ID pembayaran".into()))?;
+    kas::tarik_isi(c, u, &kas::TarikReq { dari: p.tanggal, sampai: p.tanggal }, Some("BELI_LAMA"))?;
     Ok(id.to_string())
 }
 
@@ -422,7 +428,7 @@ pub fn balik(
         kunci_saldo(c, no)?;
         let alasan = wajib(&req.alasan, 250, "Alasan pembalikan")?;
         let r = opt(c.query_row_named(
-            "SELECT p.SEN,p.METODE,p.REFERENSI,(SELECT COUNT(*) FROM MOB_BELI_LAMA_BAYAR x WHERE x.BALIK_ID=p.ID)
+            "SELECT p.SEN,p.METODE,p.REFERENSI,(SELECT COUNT(*) FROM MOB_BELI_LAMA_BAYAR x WHERE x.BALIK_ID=p.ID),p.AKUN_ID
              FROM MOB_BELI_LAMA_BAYAR p WHERE p.ID=:id AND p.NO_TRANSAKSI=:no AND p.BALIK_ID IS NULL",
             &[("no", &no), ("id", &id)],
         ))?.ok_or_else(|| AppError::NotFound("Pembayaran tidak ditemukan".into()))?;
@@ -439,6 +445,7 @@ pub fn balik(
             metode,
             referensi: r.get(2)?,
             nominal: String::new(),
+            akun_id: r.get(4)?,
         };
         entri(c, u, no, &p, -r.get::<_, i64>(0)?, Some((id, &alasan)))
     })

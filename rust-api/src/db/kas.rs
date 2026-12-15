@@ -20,8 +20,43 @@ pub fn migrate(c: &Connection) -> AppResult<usize> {
             Err(e) => return Err(e.into()),
         }
     }
+    // Akun pilihan di modul asal; NULL = akun default sesuai metode. Tabel yang belum ada (942) dilewati.
+    for ddl in [
+        "ALTER TABLE MOB_BELI_BAYAR ADD AKUN_ID NUMBER REFERENCES MOB_KAS_AKUN(ID)",
+        "ALTER TABLE MOB_BELI_LAMA_BAYAR ADD AKUN_ID NUMBER REFERENCES MOB_KAS_AKUN(ID)",
+        "ALTER TABLE FIN_PINJAMAN ADD AKUN_ID NUMBER",
+    ] {
+        match c.execute(ddl, &[]) {
+            Ok(_) => n += 1,
+            Err(e) if matches!(e.oci_code(), Some(942 | 1430)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    // DB lama: CHECK SUMBER belum memuat sumber baru. SEARCH_CONDITION bertipe LONG, disaring di Rust.
+    let mut lama = Vec::new();
+    for r in c.query(
+        "SELECT CONSTRAINT_NAME, SEARCH_CONDITION FROM USER_CONSTRAINTS WHERE TABLE_NAME='MOB_KAS_MUTASI' AND CONSTRAINT_TYPE='C'",
+        &[],
+    )? {
+        let r = r?;
+        let syarat: Option<String> = r.get(1)?;
+        if syarat.is_some_and(|s| s.contains("'BELI_BAYAR'") && !s.contains("'TERIMA'")) {
+            lama.push(r.get::<_, String>(0)?);
+        }
+    }
+    for nama in &lama {
+        c.execute(&format!("ALTER TABLE MOB_KAS_MUTASI DROP CONSTRAINT \"{nama}\""), &[])?;
+    }
+    if !lama.is_empty() {
+        c.execute(&format!("ALTER TABLE MOB_KAS_MUTASI ADD CONSTRAINT CK_MOB_KAS_MUTASI_SUMBER CHECK (SUMBER IN ({SUMBER_SAH}))"), &[])?;
+        n += 1;
+    }
+    c.commit()?;
     Ok(n)
 }
+
+/// Sama dengan CHECK di kas.sql.
+const SUMBER_SAH: &str = "'PENJUALAN','BELI_BAYAR','BELI_LAMA','PINJAMAN','TERIMA','MANUAL','TRANSFER','TBS'";
 
 fn teks(v: &str, panjang: usize, label: &str) -> AppResult<String> {
     let v = v.trim();
@@ -139,6 +174,24 @@ pub fn simpan_akun(c: &Connection, id: Option<i64>, p: &AkunReq) -> AppResult<Va
             Err(e) => Err(e.into()),
         }
     })
+}
+
+/// Akun pilihan untuk pembayaran modul lain. `metode`: TUNAI wajib akun KAS, TRANSFER akun BANK,
+/// LAINNYA wajib memilih akun (jenis bebas); None = tanpa syarat jenis (pinjaman).
+pub(super) fn akun_bayar(c: &Connection, akun: Option<i64>, metode: Option<&str>) -> AppResult<Option<i64>> {
+    let Some(id) = akun else {
+        return match metode {
+            Some("LAINNYA") => Err(AppError::validation("Pilih akun kas/bank untuk metode Lainnya")),
+            _ => Ok(None),
+        };
+    };
+    let jenis: String = opt(c.query_row_as_named("SELECT JENIS FROM MOB_KAS_AKUN WHERE ID=:id AND AKTIF='Y'", &[("id", &id)]))?
+        .ok_or_else(|| AppError::validation("Akun kas/bank aktif tidak ditemukan"))?;
+    match (metode, jenis.as_str()) {
+        (Some("TUNAI"), "BANK") => Err(AppError::validation("Pembayaran tunai harus memakai akun KAS")),
+        (Some("TRANSFER"), "KAS") => Err(AppError::validation("Pembayaran transfer harus memakai akun BANK")),
+        _ => Ok(Some(id)),
+    }
 }
 
 fn akun_aktif(c: &Connection, id: i64) -> AppResult<NaiveDate> {
@@ -330,7 +383,7 @@ pub struct TarikReq {
 
 /// (sumber, SQL nilai seharusnya per REF: REF, TANGGAL, AKUN, NILAI bertanda (+masuk/-keluar), KETERANGAN).
 /// :kas/:bank = akun default, :dari/:sampai = rentang.
-const SUMBER: [(&str, &str); 4] = [
+const SUMBER: [(&str, &str); 6] = [
     (
         // Penjualan tunai digabung per hari agar buku kas tidak berisi ratusan baris per hari.
         "PENJUALAN",
@@ -341,16 +394,31 @@ const SUMBER: [(&str, &str); 4] = [
     ),
     (
         "BELI_BAYAR",
-        "SELECT 'BB-' || ID REF, TANGGAL TGL, CASE WHEN METODE='TUNAI' THEN :kas ELSE :bank END AKUN, -NOMINAL NILAI,
+        "SELECT 'BB-' || ID REF, TANGGAL TGL, NVL(AKUN_ID, CASE WHEN METODE='TUNAI' THEN :kas ELSE :bank END) AKUN, -NOMINAL NILAI,
                 SUBSTR(CASE WHEN NOMINAL > 0 THEN 'Bayar supplier ' ELSE 'Batal bayar supplier ' END || NO_TRANSAKSI, 1, 250) KET
          FROM MOB_BELI_BAYAR WHERE TANGGAL BETWEEN :dari AND :sampai",
     ),
     (
+        // Hutang pembelian lama (desktop) dicatat dalam sen; buku kas dalam rupiah bulat.
+        "BELI_LAMA",
+        "SELECT 'BL-' || ID REF, TANGGAL TGL, NVL(AKUN_ID, CASE WHEN METODE='TUNAI' THEN :kas ELSE :bank END) AKUN, -ROUND(SEN/100) NILAI,
+                SUBSTR(CASE WHEN SEN > 0 THEN 'Bayar hutang lama ' ELSE 'Batal bayar hutang lama ' END || NO_TRANSAKSI, 1, 250) KET
+         FROM MOB_BELI_LAMA_BAYAR WHERE TANGGAL BETWEEN :dari AND :sampai",
+    ),
+    (
         "PINJAMAN",
-        "SELECT NO_TRANSAKSI REF, TRUNC(TANGGAL) TGL, :kas AKUN, -SUM(PINJAMAN) NILAI,
+        "SELECT NO_TRANSAKSI REF, TRUNC(TANGGAL) TGL, NVL(MAX(AKUN_ID), :kas) AKUN, -SUM(PINJAMAN) NILAI,
                 SUBSTR('Pencairan pinjaman ' || NO_TRANSAKSI || ' ' || MAX(NAMA_PELANGGAN), 1, 250) KET
          FROM FIN_PINJAMAN WHERE TANGGAL >= :dari AND TANGGAL < :sampai + 1
          GROUP BY NO_TRANSAKSI, TRUNC(TANGGAL)",
+    ),
+    (
+        // Penerimaan tagihan anggota (BackOffice), digabung per hari per akun.
+        "TERIMA",
+        "SELECT 'TRM-' || TO_CHAR(TANGGAL,'YYYYMMDD') || '-' || AKUN_ID REF, TANGGAL TGL, AKUN_ID AKUN, ROUND(SUM(NOMINAL)) NILAI,
+                'Penerimaan tagihan ' || TO_CHAR(TANGGAL,'DD-MM-YYYY') KET
+         FROM FIN_TERIMA_BAYAR_LOG WHERE TANGGAL BETWEEN :dari AND :sampai
+         GROUP BY TANGGAL, AKUN_ID",
     ),
     (
         // REF per pembayaran (bayar ulang setelah batal = REF baru), agar akun mutasi lama tidak dipakai ulang.
@@ -371,8 +439,10 @@ pub fn tarik(c: &Connection, u: &Operator, p: &TarikReq) -> AppResult<Value> {
     if p.sampai > faktur::sekarang(c)?.0 {
         return Err(AppError::validation("Tanggal akhir tidak boleh melewati hari ini"));
     }
-    faktur::cek_periode(c, p.dari)?;
-    faktur::cek_periode(c, p.sampai)?;
+    // Mutasi dan koreksi bisa jatuh di hari mana saja dalam rentang; semuanya harus di periode terbuka.
+    for tgl in p.dari.iter_days().take_while(|t| *t <= p.sampai) {
+        faktur::cek_periode(c, tgl)?;
+    }
     transaksi(c, || tarik_isi(c, u, p, None))
 }
 
@@ -416,7 +486,11 @@ pub(super) fn tarik_isi(c: &Connection, u: &Operator, p: &TarikReq, hanya: Optio
                 ("sampai", &p.sampai), ("u", &u.id), ("un", &u.nama)];
             if seharusnya.contains(":kas") { ikat.push(("kas", &kas)); }
             if seharusnya.contains(":bank") { ikat.push(("bank", &bank)); }
-            let n = c.execute_named(&sql, &ikat)?.row_count()?;
+            // Tabel sumber opsional (mis. MOB_BELI_LAMA_BAYAR hanya ada bila tabel pembelian desktop ada).
+            let n = match c.execute_named(&sql, &ikat) {
+                Err(e) if e.oci_code() == Some(942) => None,
+                r => Some(r?.row_count()?),
+            };
             hasil.insert(sumber.to_lowercase(), json!(n));
         }
         Ok(Value::Object(hasil))

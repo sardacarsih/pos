@@ -208,11 +208,11 @@
           </table></div>
         </section>
       {:else if tab === 'riwayat'}
-        <PembelianRiwayat {user} {online} nomorAwal={nomorPilihan} />
+        <PembelianRiwayat {user} {online} akun={referensi?.akun ?? []} nomorAwal={nomorPilihan} />
       {:else if tab === 'supplier'}
         <Supplier userId={user.id} {online} />
       {:else if tab === 'hutang'}
-        <PembelianRiwayat {user} {online} hutang />
+        <PembelianRiwayat {user} {online} akun={referensi?.akun ?? []} hutang />
       {/if}
     {/if}
     </div>

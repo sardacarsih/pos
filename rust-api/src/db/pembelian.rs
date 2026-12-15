@@ -189,8 +189,17 @@ pub fn referensi(c: &Connection) -> AppResult<Value> {
             });
         }
     }
+    // Akun kas/bank untuk pilihan pembayaran (tanpa saldo; endpoint kas hanya untuk Admin).
+    let akun = c
+        .query("SELECT ID,KODE,NAMA,JENIS FROM MOB_KAS_AKUN WHERE AKTIF='Y' ORDER BY JENIS DESC,KODE", &[])?
+        .map(|r| -> AppResult<Value> {
+            let r = r?;
+            Ok(json!({"id": r.get::<_, i64>(0)?, "kode": r.get::<_, String>(1)?, "nama": r.get::<_, String>(2)?,
+                      "jenis": r.get::<_, String>(3)?}))
+        })
+        .collect::<AppResult<Vec<_>>>()?;
     Ok(
-        json!({"tanggal_server":hari, "supplier":suppliers, "barang":produk.into_values().collect::<Vec<_>>() }),
+        json!({"tanggal_server":hari, "supplier":suppliers, "barang":produk.into_values().collect::<Vec<_>>(), "akun":akun }),
     )
 }
 
@@ -215,6 +224,9 @@ pub struct Posting {
     pub uang_muka: i64,
     pub metode: Option<Metode>,
     pub referensi: Option<String>,
+    /// Akun kas/bank pembayaran; wajib bila metode LAINNYA, kosong = akun default.
+    #[serde(default)]
+    pub akun_id: Option<i64>,
     pub baris: Vec<BarisReq>,
 }
 
@@ -249,6 +261,9 @@ pub struct Bayar {
     pub metode: Metode,
     pub referensi: Option<String>,
     pub nominal: i64,
+    /// Akun kas/bank; wajib bila metode LAINNYA, kosong = akun default sesuai metode.
+    #[serde(default)]
+    pub akun_id: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -655,6 +670,7 @@ pub fn posting(c: &Connection, u: &Operator, key: &str, req: &Posting) -> AppRes
                 metode,
                 referensi,
                 nominal: bayar,
+                akun_id: req.akun_id,
             };
             entri(c, u, &no, &p, None)?;
         }
@@ -718,17 +734,21 @@ fn entri(
     let balik_id = balik.map(|b| b.0);
     let alasan = balik.map(|b| b.1);
     let metode = p.metode.kode();
+    let akun = super::kas::akun_bayar(c, p.akun_id, Some(metode))?;
+    faktur::cek_periode(c, p.tanggal)?;
     let stmt = c.execute_named(
-        "INSERT INTO MOB_BELI_BAYAR (NO_TRANSAKSI,TANGGAL,METODE,REFERENSI,NOMINAL,BALIK_ID,ALASAN,USER_ID,USER_NAMA)
-         VALUES (:no,:tgl,:m,:r,:n,:b,:a,:u,:nama) RETURNING ID INTO :id",
+        "INSERT INTO MOB_BELI_BAYAR (NO_TRANSAKSI,TANGGAL,METODE,REFERENSI,NOMINAL,BALIK_ID,ALASAN,USER_ID,USER_NAMA,AKUN_ID)
+         VALUES (:no,:tgl,:m,:r,:n,:b,:a,:u,:nama,:ak) RETURNING ID INTO :id",
         &[("no", &no), ("tgl", &p.tanggal), ("m", &metode), ("r", &referensi), ("n", &p.nominal),
-          ("b", &balik_id), ("a", &alasan), ("u", &u.id), ("nama", &u.nama), ("id", &None::<i64>)],
+          ("b", &balik_id), ("a", &alasan), ("u", &u.id), ("nama", &u.nama), ("ak", &akun), ("id", &None::<i64>)],
     )?;
     let id: i64 = stmt
         .returned_values("id")?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::Internal("Oracle tidak mengembalikan ID pembayaran".into()))?;
+    // Buku kas ikut di transaksi yang sama (gagal bila akun default KAS/BANK belum ditetapkan).
+    super::kas::tarik_isi(c, u, &super::kas::TarikReq { dari: p.tanggal, sampai: p.tanggal }, Some("BELI_BAYAR"))?;
     Ok(id.to_string())
 }
 
@@ -759,7 +779,7 @@ pub fn balik(
         let alasan = wajib(&req.alasan, 250, "Alasan pembalikan")?;
         let r = opt(c.query_row_named(
             "SELECT p.NOMINAL,p.METODE,p.REFERENSI,
-                    (SELECT COUNT(*) FROM MOB_BELI_BAYAR b WHERE b.BALIK_ID=p.ID)
+                    (SELECT COUNT(*) FROM MOB_BELI_BAYAR b WHERE b.BALIK_ID=p.ID),p.AKUN_ID
              FROM MOB_BELI_BAYAR p WHERE p.ID=:id AND p.NO_TRANSAKSI=:no AND p.BALIK_ID IS NULL",
             &[("id", &id), ("no", &no)],
         ))?
@@ -781,6 +801,7 @@ pub fn balik(
                 metode,
                 referensi: r.get(2)?,
                 nominal: -r.get::<_, i64>(0)?,
+                akun_id: r.get(4)?,
             },
             Some((id, &alasan)),
         )

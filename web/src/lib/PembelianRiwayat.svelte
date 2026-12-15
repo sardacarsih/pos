@@ -1,13 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { api, ApiError, query } from './api';
-  import { bacaRupiahPecahan, formatJumlahBeli, labelFaktur, metodeBayar, rpBeli, type DetailBeli, type FakturBeli,
-    type Metode, type Pembayaran, type SaldoSupplier } from './pembelian';
+  import { akunUntuk, bacaRupiahPecahan, formatJumlahBeli, labelFaktur, metodeBayar, rpBeli, type DetailBeli, type FakturBeli,
+    type AkunBayar, type Metode, type Pembayaran, type SaldoSupplier } from './pembelian';
   import type { User } from './types';
   import { inputAngkaPembelian } from './inputAngkaPembelian';
   import './pembelian.css';
 
   export let user: User;
+  /** Akun kas/bank dari katalog pembelian. */
+  export let akun: AkunBayar[] = [];
   export let online: boolean;
   export let hutang = false;
   export let nomorAwal = '';
@@ -43,6 +45,7 @@
   let sesiAksi = 0;
   let tanggalBayar = '';
   let metode: Metode = 'TUNAI';
+  let akunId: number | '' = '';
   let referensi = '';
   let alasan = '';
   let versiDaftar = 0;
@@ -121,6 +124,7 @@
     jatuhTempo = pilihan.jatuh_tempo ?? '';
     tanggalBayar = pilihan.tanggal_server;
     metode = 'TUNAI';
+    akunId = '';
     referensi = '';
     alasan = '';
     galatAksi = '';
@@ -158,8 +162,9 @@
         galatAksi = 'Periksa tanggal dan nominal pembayaran.';
         return;
       }
+      if (metode === 'LAINNYA' && !akunId) { galatAksi = 'Pilih akun kas/bank untuk metode Lainnya.'; return; }
       path = '/hutang-supplier/' + encodeURIComponent(no) + '/pembayaran';
-      body = { tanggal: tanggalBayar, metode, referensi: referensi.trim() || null, nominal: jumlah };
+      body = { tanggal: tanggalBayar, metode, referensi: referensi.trim() || null, nominal: jumlah, akun_id: akunId || null };
     } else {
       if (!alasan.trim()) { galatAksi = 'Alasan wajib diisi.'; return; }
       path = aksi === 'balik'
@@ -362,7 +367,13 @@
           {/if}
         </label>
         <label>Metode pembayaran
-          <select aria-label="Metode pembayaran" bind:value={metode}>{#each Object.entries(metodeBayar) as [kode, nama]}<option value={kode}>{nama}</option>{/each}</select>
+          <select aria-label="Metode pembayaran" bind:value={metode} on:change={() => akunId = ''}>{#each Object.entries(metodeBayar) as [kode, nama]}<option value={kode}>{nama}</option>{/each}</select>
+        </label>
+        <label>Akun kas/bank
+          <select aria-label="Akun kas/bank" bind:value={akunId} required={metode === 'LAINNYA'}>
+            <option value="">{metode === 'LAINNYA' ? 'Pilih akun' : 'Akun default'}</option>
+            {#each akunUntuk(akun, metode) as a (a.id)}<option value={a.id}>{a.nama} · {a.kode}</option>{/each}
+          </select>
         </label>
         <label>Referensi pembayaran <input maxlength="100" bind:value={referensi} /></label>
       {:else if aksi === 'awal' || aksi === 'koreksi'}

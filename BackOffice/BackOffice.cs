@@ -1,4 +1,4 @@
-﻿using BackOffice.BussinessLayer;
+using BackOffice.BussinessLayer;
 using BackOffice.Controller;
 using BackOffice.DataLayer;
 using BackOffice.Interface;
@@ -92,10 +92,7 @@ namespace BackOffice
             accordionControlElementDashBoard.Visible = false;
             accordionControlSeparator1.Visible = false;
             accordionControlElement9.Visible = false;
-            accordionControlElement33.Visible = false;
             accordionControlElement23.Visible = false;
-            // Stub KAS / BANK desktop tidak pernah menyimpan; modul Kas & Bank ada di POS Web.
-            accordionControlElement26.Visible = false;
         }
 
         private void ApplySidebarIcons()
@@ -120,8 +117,6 @@ namespace BackOffice
             SetSidebarIcon(accordionControlElement4, "□");
             SetSidebarIcon(accordionControlElement16, "#");
 
-            SetSidebarIcon(accordionControlElement32, "$");
-            SetSidebarIcon(accordionControlElement21, "→");
             SetSidebarIcon(accordionControlElement20, "¤");
             SetSidebarIcon(accordionControlElement22, "+");
             SetSidebarIcon(accordionControlElement30, "⚙");
@@ -964,48 +959,6 @@ namespace BackOffice
             //fluentDesignFormContainer.Controls.Add(frmJurnal);
             frmJurnal.Show();
 
-        }
-
-        private void accordionControlElement21_Click(object sender, EventArgs e)
-        {
-            // Change the form's text
-            this.Text = "Pembayaran";
-            //Add module1 to panel control
-            // Create a new instance of ucDaftarPembelian
-            ucKAS_AddEdit newInstance = new();
-
-            // Check if the fluentDesignFormContainer already contains a control
-            if (fluentDesignFormContainer.Controls.Count > 0)
-            {
-                // Remove the existing control from the container
-                fluentDesignFormContainer.Controls.RemoveAt(0);
-            }
-
-            // Add the new instance to the panel control
-            fluentDesignFormContainer.Controls.Add(newInstance);
-            newInstance.Dock = DockStyle.Fill;
-            newInstance.BringToFront();
-        }
-
-        private void accordionControlElement32_Click(object sender, EventArgs e)
-        {
-            // Change the form's text
-            this.Text = "Daftar Transaksi KAS";
-            //Add module1 to panel control
-            // Create a new instance of ucDaftarPembelian
-            ucDaftarKAS newInstance = new();
-
-            // Check if the fluentDesignFormContainer already contains a control
-            if (fluentDesignFormContainer.Controls.Count > 0)
-            {
-                // Remove the existing control from the container
-                fluentDesignFormContainer.Controls.RemoveAt(0);
-            }
-
-            // Add the new instance to the panel control
-            fluentDesignFormContainer.Controls.Add(newInstance);
-            newInstance.Dock = DockStyle.Fill;
-            newInstance.BringToFront();
         }
 
         private void BackOffice_Load(object sender, EventArgs e)

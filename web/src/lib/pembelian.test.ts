@@ -8,7 +8,7 @@ describe('tabBeli', () => {
     expect(tabBeli('KASIR').map(t => t.id)).toEqual(['input', 'antrean', 'riwayat', 'supplier']);
   });
 });
-import { angkaQty, bacaJumlahBeli, bacaRupiahBeli, bacaRupiahPecahan, cariBarang, formatJumlahBeli, hargaAwalBeli, hargaDasar, payloadBeli, rpBeli, selisihHarga, stokMasuk, tambahQty, teksQtyDasar, totalBeli,
+import { akunUntuk, angkaQty, bacaJumlahBeli, bacaRupiahBeli, bacaRupiahPecahan, cariBarang, formatJumlahBeli, hargaAwalBeli, hargaDasar, payloadBeli, rpBeli, selisihHarga, stokMasuk, tambahQty, teksQtyDasar, totalBeli,
   type BarangBeli, type DrafBeli } from './pembelian';
 
 const barang: BarangBeli[] = [
@@ -72,6 +72,18 @@ describe('pembelian web', () => {
       no_faktur: 'A-001', uang_muka: 50, metode: 'TRANSFER', referensi: 'DP-01',
       baris: [{ qty: '1.125', isi: '12', harga: 100, potongan: 13 }]
     });
+  });
+
+  it('metode Lainnya wajib akun; akun disaring sesuai metode', () => {
+    const data = draf();
+    data.metode = 'LAINNYA';
+    expect(() => payloadBeli(data)).toThrow(/akun/);
+    data.akun_id = 7;
+    expect(payloadBeli(data)).toMatchObject({ metode: 'LAINNYA', akun_id: 7 });
+    const akun = [{ id: 1, kode: 'K', nama: 'Kas', jenis: 'KAS' as const }, { id: 2, kode: 'B', nama: 'Bank', jenis: 'BANK' as const }];
+    expect(akunUntuk(akun, 'TUNAI').map(a => a.id)).toEqual([1]);
+    expect(akunUntuk(akun, 'TRANSFER').map(a => a.id)).toEqual([2]);
+    expect(akunUntuk(akun, 'LAINNYA')).toHaveLength(2);
   });
 
   it('harga awal memakai harga beli satuan bila ada, selain itu beli x isi', () => {
