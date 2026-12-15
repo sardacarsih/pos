@@ -63,11 +63,21 @@ pub fn checksum(id: &str, teks: &[String]) -> String {
     h.finalize().iter().map(|b| format!("{b:02X}")).collect()
 }
 
-fn checksums_dikenal(m: &Migration) -> [String; 2] {
-    [false, true].map(|crlf| {
-        let teks: Vec<String> = m.statements.iter().map(|s| render(s, crlf)).collect();
-        checksum(m.id, &teks)
-    })
+/// Daftar SQLCODE yang ditelan pembungkus DDL C# pertama (d6b6f84), sebelum -1430 ditambahkan.
+const SQLCODE_LAMA: (&str, &str) = ("(-955, -1408, -1430, -2260, -2275)", "(-955, -1408, -2260, -2275)");
+
+/// Checksum yang dianggap sama: LF, CRLF, dan LF dengan pembungkus DDL lama (0001 di DB lama tercatat begitu).
+fn checksums_dikenal(m: &Migration) -> [String; 3] {
+    let teks = |crlf: bool, lama: bool| -> Vec<String> {
+        m.statements
+            .iter()
+            .map(|s| {
+                let t = render(s, crlf);
+                if lama && matches!(s, Stmt::Ddl(_)) { t.replace(SQLCODE_LAMA.0, SQLCODE_LAMA.1) } else { t }
+            })
+            .collect()
+    };
+    [teks(false, false), teks(true, false), teks(false, true)].map(|t| checksum(m.id, &t))
 }
 
 pub fn semua() -> Vec<Migration> {
@@ -427,10 +437,21 @@ mod tests {
     #[test]
     fn varian_crlf_hanya_mengubah_isi_multibaris() {
         let m = &semua()[3]; // 0004: satu baris -> kedua varian identik
-        let [lf, crlf] = checksums_dikenal(m);
+        let [lf, crlf, _] = checksums_dikenal(m);
         assert_eq!(lf, crlf);
         let m = &semua()[0]; // 0001: multibaris -> beda
-        let [lf, crlf] = checksums_dikenal(m);
+        let [lf, crlf, _] = checksums_dikenal(m);
         assert_ne!(lf, crlf);
+    }
+
+    #[test]
+    fn checksum_0001_dari_migrator_c_sharp_pertama_dikenali() {
+        // Tercatat di DB yang dimigrasi dengan pembungkus DDL lama (tanpa -1430).
+        let tersimpan = "36950EA18FF34124BBED0B0300427573797EF7D81CA0928F66986D8300DD5F58";
+        let m = &semua()[0];
+        assert_eq!(m.id, "0001_create_login_schema");
+        let [lf, _, lama] = checksums_dikenal(m);
+        assert_ne!(lf, tersimpan);
+        assert_eq!(lama, tersimpan);
     }
 }
