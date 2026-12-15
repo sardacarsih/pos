@@ -76,6 +76,7 @@
         <span>{dark ? 'Mode terang' : 'Mode gelap'}</span>
       </button>
       <button class="um-item um-keluar" role="menuitem" tabindex="-1" on:click={() => pilih('keluar')}><LogOut size={18} aria-hidden="true" /><span>Keluar</span></button>
+      <small class="um-versi" role="presentation">Versi {__VERSI__}</small>
     </div>
   {/if}
 </div>
