@@ -82,8 +82,47 @@
   .ttd div { display: grid; gap: 4px; } .ttd span { min-height: 56px; } .ttd b { text-decoration: underline; min-height: 1.2em; }
   .catatan { font-style: italic; margin: 10px 0 0; }
   @media print {
-    :global(.cetak-tbs), :global(.cetak-tbs *) { visibility: visible; }
-    .nota-tbs { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; }
+    @page notaTbs {
+      size: 210mm 148.5mm;
+      margin: 0;
+    }
+    :global(html:has(dialog[open] .nota-tbs)) { page: notaTbs; background: white; }
+    /* Singkirkan daftar transaksi agar tidak menghasilkan halaman kosong. */
+    :global(body:has(dialog[open] .nota-tbs) *:has(.nota-tbs)),
+    :global(body:has(dialog[open] .nota-tbs)) {
+      display: block;
+      margin: 0;
+      padding: 0;
+      height: auto;
+      min-height: 0;
+      border: none;
+      overflow: visible;
+    }
+    :global(body:has(dialog[open] .nota-tbs) :not(:has(.nota-tbs), .nota-tbs, .nota-tbs *)) {
+      display: none;
+    }
+    .nota-tbs, .nota-tbs :global(*) { visibility: visible; }
+    .nota-tbs {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: none;
+      padding: 18mm 10.5mm 0;
+      font-size: 2.73mm;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+      break-inside: avoid;
+    }
+    h1 { font-size: 5.04mm; }
+    h2 { font-size: 3.53mm; margin-bottom: 3.78mm; }
+    .kepala, .isi { gap: 5.04mm; }
+    dl { gap: .42mm 3.78mm; }
+    .divisi { margin: 2.1mm 0; }
+    .grading th { font-size: 2.68mm; }
+    .grading :is(th, td), .ringkas :is(th, td) { padding: .38mm 1.26mm; }
+    .ttd { gap: 2.52mm; margin-top: 3.78mm; }
+    .ttd div { gap: .84mm; }
+    .ttd span { min-height: 11.76mm; }
+    .catatan { margin-top: 2.1mm; }
   }
-  @media (max-width: 720px) { .isi, .kepala { grid-template-columns: 1fr; } }
+  @media screen and (max-width: 720px) { .isi, .kepala { grid-template-columns: 1fr; } }
 </style>
