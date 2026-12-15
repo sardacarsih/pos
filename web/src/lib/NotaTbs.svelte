@@ -13,8 +13,9 @@
   <h2>POM PT. KSK - BALAI RIAM</h2>
   <div class="kepala">
     <dl>
+      <dt>NOMOR</dt><dd>: {nota.nomor}</dd>
       <dt>KEBUN</dt><dd>: {nota.kebun}</dd>
-      <dt>DISIVI</dt><dd>: {nota.disivi ?? '-'}</dd>
+      <dt>DIVISI</dt><dd>: {nota.divisi_nama} ({nota.divisi_kode})</dd>
       <dt>TANGGAL</dt><dd>: {tgl(nota.tanggal)}</dd>
     </dl>
     <dl>
@@ -24,7 +25,6 @@
       <dt>JAM TIMBANG</dt><dd>: {nota.jam ?? '-'}</dd>
     </dl>
   </div>
-  <p class="divisi">Divisi: <b>{nota.divisi_nama}</b> ({nota.divisi_kode}) · {nota.nomor}</p>
   <div class="isi">
     <table class="grading">
       <thead>
@@ -68,7 +68,7 @@
   .kepala { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 18px; margin: 0; }
   dt { font-weight: 600; } dd { margin: 0; font-weight: 700; }
-  .divisi { margin: 10px 0; }
+  .kepala { margin-bottom: 10px; }
   .isi { display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px; align-items: start; }
   table { border-collapse: collapse; width: 100%; }
   .grading :is(th, td) { border: 1px solid #333; padding: 2px 6px; }
@@ -116,7 +116,7 @@
     h2 { font-size: 3.53mm; margin-bottom: 3.78mm; }
     .kepala, .isi { gap: 5.04mm; }
     dl { gap: .42mm 3.78mm; }
-    .divisi { margin: 2.1mm 0; }
+    .kepala { margin-bottom: 2.1mm; }
     .grading th { font-size: 2.68mm; }
     .grading :is(th, td), .ringkas :is(th, td) { padding: .38mm 1.26mm; }
     .ttd { gap: 2.52mm; margin-top: 3.78mm; }
