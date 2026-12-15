@@ -103,7 +103,7 @@ fn pinjaman_oracle_alur_antrian_dan_pencairan() {
     assert_eq!(kode(p::ajukan(&c, &a1, "N1", &key(), &aju(1_000_000, 6)).unwrap_err()), "PENGAJUAN_BERJALAN");
     let id2: i64 = p::ajukan(&c, &a2, "N2", &key(), &aju(2_000_000, 3)).unwrap().parse().unwrap();
 
-    let jalan = |u: &b::Operator, id, aksi| p::proses(&c, u, id, aksi, &key(), &p::ProsesReq { catatan: None });
+    let jalan = |u: &b::Operator, id, aksi| p::proses(&c, u, id, aksi, &key(), &p::ProsesReq { catatan: None, akun_id: None });
     use p::Aksi::*;
     assert_eq!(kode(jalan(&ketua, id1, Setujui).unwrap_err()), "STATUS");
     jalan(&ver, id1, Verifikasi).unwrap();
@@ -152,7 +152,7 @@ fn pinjaman_oracle_alur_antrian_dan_pencairan() {
     jalan(&ketua, id4, Verifikasi).unwrap();
     assert_eq!(kode(jalan(&ketua, id4, Setujui).unwrap_err()), "TAHAP_SAMA_USER");
     assert!(matches!(jalan(&ketua, id4, Tolak), Err(AppError::Validation(_))));
-    p::proses(&c, &ketua, id4, Tolak, &key(), &p::ProsesReq { catatan: Some("Dokumen kurang".into()) }).unwrap();
+    p::proses(&c, &ketua, id4, Tolak, &key(), &p::ProsesReq { catatan: Some("Dokumen kurang".into()), akun_id: None }).unwrap();
     assert_eq!(p::saya(&c, "N4").unwrap()["pengajuan"][0]["status"], "DITOLAK");
 
     // Jadwal BackOffice mencakup angsuran yang sudah lewat dan jatuh tempo hari ini.

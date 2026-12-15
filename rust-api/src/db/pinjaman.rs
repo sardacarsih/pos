@@ -467,6 +467,9 @@ pub enum Aksi {
 #[derive(Serialize, Deserialize)]
 pub struct ProsesReq {
     pub catatan: Option<String>,
+    /// Akun kas/bank pencairan (hanya aksi cair); kosong = akun default KAS.
+    #[serde(default)]
+    pub akun_id: Option<i64>,
 }
 
 pub fn proses(c: &Connection, u: &Operator, id: i64, aksi: Aksi, key: &str, p: &ProsesReq) -> AppResult<String> {
@@ -518,7 +521,7 @@ pub fn proses(c: &Connection, u: &Operator, id: i64, aksi: Aksi, key: &str, p: &
                 if status != "DISETUJUI" { return Err(salah_status()); }
                 hak(c, u, Tahap::Cair)?;
                 if sudah_pegang() { return Err(tahap_sama()); }
-                return cairkan(c, u, id, &nik, jumlah, tenor);
+                return cairkan(c, u, id, &nik, jumlah, tenor, p.akun_id);
             }
         }
         let rp = format!("Rp {}", ribuan(jumlah));
@@ -569,7 +572,8 @@ fn tahap_sama() -> AppError {
     AppError::rule("TAHAP_SAMA_USER", "Tahap ini harus dikerjakan oleh pengurus yang berbeda dari tahap sebelumnya")
 }
 
-fn cairkan(c: &Connection, u: &Operator, id: i64, nik: &str, jumlah: i64, tenor: i32) -> AppResult<String> {
+fn cairkan(c: &Connection, u: &Operator, id: i64, nik: &str, jumlah: i64, tenor: i32, akun: Option<i64>) -> AppResult<String> {
+    let akun = super::kas::akun_bayar(c, akun, None)?;
     let hari = faktur::sekarang(c)?.0;
     faktur::cek_periode(c, hari)?;
     let p = periode_kini(c)?;
@@ -598,13 +602,13 @@ fn cairkan(c: &Connection, u: &Operator, id: i64, nik: &str, jumlah: i64, tenor:
     let n = |x: Decimal| x.to_string();
     c.execute_named(
         &format!(
-            "INSERT INTO FIN_PINJAMAN (NO_TRANSAKSI,TANGGAL,KASIR,ID_PELANGGAN,NIK,NAMA_PELANGGAN,STATUS,UNIT_KERJA,PINJAMAN,TENOR,BUNGA,ANGSURAN,KETERANGAN)
-             VALUES (:no,:tgl,:kasir,:idp,:nik,:nama,:st,:uk,:j,:t,{},{},:ket)",
+            "INSERT INTO FIN_PINJAMAN (NO_TRANSAKSI,TANGGAL,KASIR,ID_PELANGGAN,NIK,NAMA_PELANGGAN,STATUS,UNIT_KERJA,PINJAMAN,TENOR,BUNGA,ANGSURAN,KETERANGAN,AKUN_ID)
+             VALUES (:no,:tgl,:kasir,:idp,:nik,:nama,:st,:uk,:j,:t,{},{},:ket,:akun)",
             num("b"), num("ang")
         ),
         &[("no", &no), ("tgl", &hari), ("kasir", &u.username), ("idp", &a.id), ("nik", &nik), ("nama", &a.nama),
           ("st", &a.status), ("uk", &a.unit_kerja), ("j", &jumlah), ("t", &tenor), ("b", &at.bunga.to_string()),
-          ("ang", &n(angsuran)), ("ket", &format!("Pengajuan web #{id}"))],
+          ("ang", &n(angsuran)), ("ket", &format!("Pengajuan web #{id}")), ("akun", &akun)],
     )?;
     for b in &jadwal {
         c.execute_named(

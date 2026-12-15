@@ -5,6 +5,7 @@ using BackOffice.Laporan;
 using BackOffice.Model;
 using DevExpress.XtraEditors;
 using DevExpress.XtraReports.UI;
+using Kopkar.Shared;
 using Oracle.ManagedDataAccess.Client;
 using System.Data;
 
@@ -30,10 +31,45 @@ namespace BackOffice.UC
                 return _instance;
             }
         }
+        // Tanggal dan akun kas/bank penerimaan: dicatat ke FIN_TERIMA_BAYAR_LOG lalu ditarik ke buku kas POS Web.
+        readonly DateEdit deTanggalBayar = new() { Location = new Point(55, 29), Size = new Size(121, 20) };
+        readonly LookUpEdit leAkun = new() { Location = new Point(252, 29), Size = new Size(308, 20) };
+
         public ucPenerimaanPembayaran()
         {
             InitializeComponent();
+            sidePanel1.Height = 56;
+            sidePanel2.Top = 56;
+            sidePanel2.Height -= 17;
+            sidePanel1.Controls.Add(new LabelControl { Text = "Tgl bayar", Location = new Point(3, 32) });
+            sidePanel1.Controls.Add(new LabelControl { Text = "Akun kas", Location = new Point(182, 32) });
+            deTanggalBayar.DateTime = DateTime.Today;
+            leAkun.Properties.NullText = "Pilih akun kas/bank";
+            leAkun.Properties.ShowHeader = false;
+            sidePanel1.Controls.Add(deTanggalBayar);
+            sidePanel1.Controls.Add(leAkun);
             SetSidePanelMaximumHeight();
+        }
+
+        private void Load_Akun()
+        {
+            try
+            {
+                using OracleConnection conn = new(global.connectionString);
+                conn.Open();
+                using OracleCommand cmd = new("SELECT ID, KODE || ' - ' || NAMA || ' (' || JENIS || ')' AS NAMA FROM MOB_KAS_AKUN WHERE AKTIF = 'Y' ORDER BY JENIS DESC, KODE", conn);
+                DataTable akun = new();
+                akun.Load(cmd.ExecuteReader());
+                leAkun.Properties.DataSource = akun;
+                leAkun.Properties.ValueMember = "ID";
+                leAkun.Properties.DisplayMember = "NAMA";
+                leAkun.Properties.PopulateColumns();
+                leAkun.Properties.Columns["ID"].Visible = false;
+            }
+            catch (OracleException ex)
+            {
+                XtraMessageBox.Show("Akun kas/bank belum tersedia (" + ex.Message + "). Jalankan pos-api migrate dan buat akun di POS Web.", "Info");
+            }
         }
 
         private void SetSidePanelMaximumHeight()
@@ -53,6 +89,7 @@ namespace BackOffice.UC
 
         private void ucPenerimaanPembayaran_Load(object sender, EventArgs e)
         {
+            Load_Akun();
             load_unitkerja_byTransaksi();
 
             int currentMonthIndex = DateTime.Now.Month - 1;
@@ -317,39 +354,74 @@ namespace BackOffice.UC
 
         private void sbsimpan_Click(object sender, EventArgs e)
         {
+            var ubah = pembayaranList.Where(item => item.IsModified).ToList();
+            if (ubah.Count == 0) return;
+            if (leAkun.EditValue == null || leAkun.EditValue == DBNull.Value)
+            {
+                XtraMessageBox.Show("Pilih akun kas/bank penerimaan.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            DateTime tanggal = deTanggalBayar.DateTime.Date;
+            if (tanggal == DateTime.MinValue || tanggal > DateTime.Today)
+            {
+                XtraMessageBox.Show("Tanggal bayar wajib diisi dan tidak boleh melewati hari ini.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            long akunId = Convert.ToInt64(leAkun.EditValue);
+
             using OracleConnection connection = new(global.connectionString);
             connection.Open();
-
-            string updateQuery = "UPDATE fin_terima_pembayaran SET bayar = :bayar, sisa = :sisa WHERE periode = :periode AND remise = :remise AND nik = :nik";
-
-            foreach (DTOPenerimaanPembayaran item in pembayaranList)
+            using OracleTransaction tx = connection.BeginTransaction();
+            try
             {
-                if (item.IsModified)
+                PeriodeGuard.Pastikan(connection, tx, tanggal);
+                foreach (DTOPenerimaanPembayaran item in ubah)
                 {
-                    using (OracleCommand command = new OracleCommand(updateQuery, connection))
-                    {
-                        command.Parameters.Add("bayar", OracleDbType.Decimal).Value = item.BAYAR;
-                        command.Parameters.Add("sisa", OracleDbType.Decimal).Value = item.SISA;
-                        command.Parameters.Add("periode", OracleDbType.Int32).Value = item.PERIODE;
-                        command.Parameters.Add("remise", OracleDbType.Int32).Value = item.REMISE;
-                        command.Parameters.Add("nik", OracleDbType.Varchar2).Value = item.NIK;
+                    // Kunci baris dan baca nilai tersimpan: hanya selisihnya yang masuk log kas.
+                    using OracleCommand baca = new("SELECT BAYAR FROM FIN_TERIMA_PEMBAYARAN WHERE PERIODE = :periode AND REMISE = :remise AND NIK = :nik FOR UPDATE", connection) { Transaction = tx };
+                    baca.Parameters.Add("periode", OracleDbType.Int32).Value = item.PERIODE;
+                    baca.Parameters.Add("remise", OracleDbType.Int32).Value = item.REMISE;
+                    baca.Parameters.Add("nik", OracleDbType.Varchar2).Value = item.NIK;
+                    object? lama = baca.ExecuteScalar();
+                    if (lama == null) throw new InvalidOperationException($"Tagihan {item.NIK} tidak ditemukan.");
+                    decimal selisih = item.BAYAR - (lama == DBNull.Value ? 0 : Convert.ToDecimal(lama));
 
-                        command.ExecuteNonQuery();
-                    }
-                    // Reset the IsModified flag after saving the changes
-                    item.IsModified = false;
+                    using OracleCommand ubahBayar = new("UPDATE FIN_TERIMA_PEMBAYARAN SET BAYAR = :bayar, SISA = :sisa WHERE PERIODE = :periode AND REMISE = :remise AND NIK = :nik", connection) { Transaction = tx };
+                    ubahBayar.Parameters.Add("bayar", OracleDbType.Decimal).Value = item.BAYAR;
+                    ubahBayar.Parameters.Add("sisa", OracleDbType.Decimal).Value = item.SISA;
+                    ubahBayar.Parameters.Add("periode", OracleDbType.Int32).Value = item.PERIODE;
+                    ubahBayar.Parameters.Add("remise", OracleDbType.Int32).Value = item.REMISE;
+                    ubahBayar.Parameters.Add("nik", OracleDbType.Varchar2).Value = item.NIK;
+                    ubahBayar.ExecuteNonQuery();
+
+                    if (selisih == 0) continue;
+                    using OracleCommand log = new("INSERT INTO FIN_TERIMA_BAYAR_LOG (PERIODE, REMISE, NIK, TANGGAL, AKUN_ID, NOMINAL, USER_NAMA) VALUES (:periode, :remise, :nik, :tgl, :akun, :nominal, :usr)", connection) { Transaction = tx };
+                    log.Parameters.Add("periode", OracleDbType.Int32).Value = item.PERIODE;
+                    log.Parameters.Add("remise", OracleDbType.Int32).Value = item.REMISE;
+                    log.Parameters.Add("nik", OracleDbType.Varchar2).Value = item.NIK;
+                    log.Parameters.Add("tgl", OracleDbType.Date).Value = tanggal;
+                    log.Parameters.Add("akun", OracleDbType.Int64).Value = akunId;
+                    log.Parameters.Add("nominal", OracleDbType.Decimal).Value = selisih;
+                    log.Parameters.Add("usr", OracleDbType.Varchar2).Value = LoginInfo.userID;
+                    log.ExecuteNonQuery();
                 }
-
+                tx.Commit();
+            }
+            catch (Exception ex) when (ex is OracleException or InvalidOperationException)
+            {
+                tx.Rollback();
+                XtraMessageBox.Show("Data tidak disimpan: " + ex.Message, "Gagal", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
 
-            connection.Close();
+            foreach (DTOPenerimaanPembayaran item in ubah) item.IsModified = false;
             comboBoxEdit_bulan.Enabled = true;
             comboBoxEdit_remise.Enabled = true;
             spinEdit_tahun.Enabled = true;
             searchLookUpEdit_unitkerja.Enabled = true;
             sbsimpan.Enabled = false;
             sbbatal.Enabled = false;
-            XtraMessageBox.Show("Data berhasil disimpan", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            XtraMessageBox.Show("Data berhasil disimpan. Jalankan Tarik transaksi di Kas & Bank POS Web untuk memasukkannya ke buku kas.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void sbbatal_Click(object sender, EventArgs e)

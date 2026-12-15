@@ -4,7 +4,7 @@
   import Camera from '@lucide/svelte/icons/camera';
   import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { brutoBaris, cariBarang, cocokBarcode, formatJumlahBeli, hargaAwalBeli, hargaDasar, metodeBayar, payloadBeli,
+  import { akunUntuk, brutoBaris, cariBarang, cocokBarcode, formatJumlahBeli, hargaAwalBeli, hargaDasar, metodeBayar, payloadBeli,
     rpBeli, selisihHarga, stokMasuk, tambahQty, teksQtyDasar, totalBeli,
     type DrafBeli, type PilihanBarang, type ReferensiBeli, type SatuanBeli } from './pembelian';
   import { inputAngkaPembelian } from './inputAngkaPembelian';
@@ -42,6 +42,8 @@
   $: dibayar = draf.jenis === 'TEMPO' ? (draf.uang_muka ?? 0) : (jumlah?.total ?? 0);
   $: supplierLama = draf.supplier_id && !referensi.supplier.some(s => s.kode === draf.supplier_id);
   $: barangAktif = new Map(referensi.barang.map(p => [p.id, p]));
+  // Akun yang tidak cocok dengan metode baru dilepas, kembali ke akun default.
+  $: if (draf.akun_id && !akunUntuk(referensi.akun ?? [], draf.metode).some(a => a.id === draf.akun_id)) draf.akun_id = '';
 
   function simpan() { dispatch('simpan', draf); }
 
@@ -379,6 +381,12 @@
         {#if draf.jenis === 'TUNAI' || dibayar > 0}
           <label>Metode pembayaran
             <select aria-label="Metode pembayaran" bind:value={draf.metode}>{#each Object.entries(metodeBayar) as [kode, nama]}<option value={kode}>{nama}</option>{/each}</select>
+          </label>
+          <label>Akun kas/bank
+            <select aria-label="Akun kas/bank" bind:value={draf.akun_id} required={draf.metode === 'LAINNYA'}>
+              <option value="">{draf.metode === 'LAINNYA' ? 'Pilih akun' : 'Akun default'}</option>
+              {#each akunUntuk(referensi.akun ?? [], draf.metode) as a (a.id)}<option value={a.id}>{a.nama} · {a.kode}</option>{/each}
+            </select>
           </label>
           <label>Referensi pembayaran <input maxlength="100" bind:value={draf.referensi} /></label>
         {/if}

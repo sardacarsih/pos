@@ -27,7 +27,8 @@
   let maksBaru: number | undefined;
   let laporan: LaporanPinjaman | undefined;
   let cariLaporan = '';
-  let konfirmasi: { p: Pengajuan; aksi: Aksi; catatan: string; galat: string } | null = null;
+  let konfirmasi: { p: Pengajuan; aksi: Aksi; catatan: string; galat: string; akunId: number | '' } | null = null;
+  let akunKas: { id: number; kode: string; nama: string; jenis: string; aktif: boolean }[] = [];
   let dialogKonfirmasi: HTMLDialogElement;
 
   $: kepala = antrian?.items[0]?.id;
@@ -69,7 +70,11 @@
   }
 
   function proses(p: Pengajuan, aksi: Aksi) {
-    konfirmasi = { p, aksi, catatan: '', galat: '' };
+    konfirmasi = { p, aksi, catatan: '', galat: '', akunId: '' };
+    // Daftar akun untuk sumber dana pencairan; gagal muat = tetap bisa cair ke akun default.
+    if (aksi === 'cairkan' && !akunKas.length) {
+      void api<{ akun: typeof akunKas }>('/kas/akun', { userId: user.id }).then(r => { akunKas = r.akun.filter(a => a.aktif); }).catch(() => {});
+    }
   }
 
   function kirim() {
@@ -82,9 +87,9 @@
     tutupKonfirmasi();
     void jalan(async () => {
       const r = await api<{ hasil: string }>(`/pinjaman/${p.id}/${aksi}`, {
-        method: 'POST', body: { catatan: isi.trim() || null }, headers: { 'Idempotency-Key': crypto.randomUUID() }, userId: user.id
+        method: 'POST', body: { catatan: isi.trim() || null, akun_id: aksi === 'cairkan' && k.akunId ? k.akunId : null }, headers: { 'Idempotency-Key': crypto.randomUUID() }, userId: user.id
       });
-      pesan = aksi === 'cairkan' ? `Dicairkan sebagai ${r.hasil}. Catat pengeluaran kas lewat menu Kas & Bank → Tarik transaksi.` : `Pengajuan #${p.id}: ${label[aksi].toLowerCase()} berhasil.`;
+      pesan = aksi === 'cairkan' ? `Dicairkan sebagai ${r.hasil}. Catat pengeluaran lewat menu Kas & Bank → Tarik transaksi.` : `Pengajuan #${p.id}: ${label[aksi].toLowerCase()} berhasil.`;
       detail = undefined;
       await segarkan();
     });
@@ -268,7 +273,15 @@
     <form on:submit|preventDefault={kirim}>
       <h2 id="judul-konfirmasi">{label[konfirmasi.aksi]} pengajuan #{konfirmasi.p.id}</h2>
       <p>{konfirmasi.p.nama} · {rpBeli(konfirmasi.p.jumlah)} · {konfirmasi.p.tenor} bulan</p>
-      {#if konfirmasi.aksi === 'cairkan'}<p><small>Pencairan akan mencatat pinjaman di BackOffice.</small></p>{/if}
+      {#if konfirmasi.aksi === 'cairkan'}
+        <p><small>Pencairan akan mencatat pinjaman di BackOffice.</small></p>
+        <label>Sumber dana
+          <select bind:value={konfirmasi.akunId}>
+            <option value="">Akun default KAS</option>
+            {#each akunKas as a (a.id)}<option value={a.id}>{a.nama} · {a.kode} ({a.jenis})</option>{/each}
+          </select>
+        </label>
+      {/if}
       <label>{konfirmasi.aksi === 'tolak' ? 'Alasan penolakan (wajib)' : 'Catatan (opsional)'}
         <textarea rows="3" maxlength="200" bind:value={konfirmasi.catatan}></textarea></label>
       {#if konfirmasi.galat}<p class="error" role="alert">{konfirmasi.galat}</p>{/if}

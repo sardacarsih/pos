@@ -83,12 +83,6 @@
       <AutoGen>True</AutoGen>
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
-    <Compile Update="UC\Finance\ucDaftarKAS.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Update="UC\Finance\ucKAS_AddEdit.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
     <Compile Update="UC\Pembelian\ucDaftarPembelian.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -136,9 +130,6 @@
     <Compile Update="UC\Finance\ucDaftarPinjaman.cs" />
     <Compile Update="View\frmEditFakturPembelian.cs" />
     <Compile Update="View\frmEditFakturPinjaman.cs" />
-    <Compile Update="View\frmKAS.cs">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Update="View\frmViewFakturPenjualan.cs">
       <SubType>Form</SubType>
     </Compile>

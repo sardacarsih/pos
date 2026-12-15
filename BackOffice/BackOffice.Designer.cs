@@ -56,10 +56,6 @@
             accordionControlElement4 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
             accordionControlElement16 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
             accordionControlElement19 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
-            accordionControlElement26 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
-            accordionControlElement32 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
-            accordionControlElement33 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
-            accordionControlElement21 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
             accordionControlElement20 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
             accordionControlElement22 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
             accordionControlElement23 = new DevExpress.XtraBars.Navigation.AccordionControlElement();
@@ -272,38 +268,11 @@
             // 
             // accordionControlElement19
             // 
-            accordionControlElement19.Elements.AddRange(new DevExpress.XtraBars.Navigation.AccordionControlElement[] { accordionControlElement26, accordionControlElement21, accordionControlElement20, accordionControlElement22, accordionControlElement23, accordionControlElement30, accordionControlElement31, accordionControlElement25 });
+            accordionControlElement19.Elements.AddRange(new DevExpress.XtraBars.Navigation.AccordionControlElement[] { accordionControlElement20, accordionControlElement22, accordionControlElement23, accordionControlElement30, accordionControlElement31, accordionControlElement25 });
             accordionControlElement19.Expanded = true;
             accordionControlElement19.ImageOptions.Image = (Image)resources.GetObject("accordionControlElement19.ImageOptions.Image");
             accordionControlElement19.Name = "accordionControlElement19";
             accordionControlElement19.Text = "Keuangan";
-            // 
-            // accordionControlElement26
-            // 
-            accordionControlElement26.Elements.AddRange(new DevExpress.XtraBars.Navigation.AccordionControlElement[] { accordionControlElement32, accordionControlElement33 });
-            accordionControlElement26.Expanded = true;
-            accordionControlElement26.Name = "accordionControlElement26";
-            accordionControlElement26.Text = "KAS / BANK";
-            // 
-            // accordionControlElement32
-            // 
-            accordionControlElement32.Name = "accordionControlElement32";
-            accordionControlElement32.Style = DevExpress.XtraBars.Navigation.ElementStyle.Item;
-            accordionControlElement32.Text = "KAS";
-            accordionControlElement32.Click += accordionControlElement32_Click;
-            // 
-            // accordionControlElement33
-            // 
-            accordionControlElement33.Name = "accordionControlElement33";
-            accordionControlElement33.Style = DevExpress.XtraBars.Navigation.ElementStyle.Item;
-            accordionControlElement33.Text = "BANK";
-            // 
-            // accordionControlElement21
-            // 
-            accordionControlElement21.Name = "accordionControlElement21";
-            accordionControlElement21.Style = DevExpress.XtraBars.Navigation.ElementStyle.Item;
-            accordionControlElement21.Text = "Pembayaran";
-            accordionControlElement21.Click += accordionControlElement21_Click;
             // 
             // accordionControlElement20
             // 
@@ -525,7 +494,6 @@
         private DevExpress.XtraBars.Navigation.AccordionControlElement acctutupbuku;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement18;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement19;
-        private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement21;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement22;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement23;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement20;
@@ -542,9 +510,6 @@
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement16;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement24;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement25;
-        private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement26;
-        private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement32;
-        private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement33;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement6;
         private DevExpress.XtraBars.Navigation.AccordionControlElement accordionControlElement34;
     }

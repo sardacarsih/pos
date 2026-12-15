@@ -6,7 +6,7 @@ use oracle::Connection;
 use pos_api::{
     auth::{Role, throttle::IpLimiter, token},
     config::Config,
-    db::{self, faktur, katalog, pembelian as b, supplier, user},
+    db::{self, faktur, kas, katalog, pembelian as b, supplier, user},
     error::AppError,
     routes::{self, AppState},
 };
@@ -196,6 +196,18 @@ fn pembelian_oracle_stok_jurnal_idempotensi_dan_koreksi() {
     }
     let admin = b::operator(&c, admin_id, true).unwrap();
     let staff = b::operator(&c, staff_id, false).unwrap();
+    // Bayar pembelian langsung ditarik ke buku kas: butuh akun default KAS dan BANK.
+    let buat_akun = |kode: &str, jenis: &str| {
+        kas::simpan_akun(&c, None, &kas::AkunReq {
+            kode: kode.into(), nama: kode.into(), jenis: jenis.into(), no_rekening: None, atas_nama: None,
+            saldo_awal: 0, tgl_saldo_awal: chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
+            default_untuk: Some(jenis.into()), aktif: true,
+        })
+        .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (akun_kas, akun_bank) = (buat_akun("KAS-UJI", "KAS"), buat_akun("BANK-UJI", "BANK"));
     assert!(matches!(
         b::operator(&c, staff_id, true),
         Err(AppError::Forbidden(_))
@@ -317,6 +329,7 @@ fn pembelian_oracle_stok_jurnal_idempotensi_dan_koreksi() {
         uang_muka: 2_000,
         metode: Some(b::Metode::Transfer),
         referensi: Some("DP-1".into()),
+        akun_id: None,
         baris: vec![b::BarisReq {
             product_id: 1,
             satuan: "BOX".into(),
@@ -413,6 +426,7 @@ fn pembelian_oracle_stok_jurnal_idempotensi_dan_koreksi() {
                     metode: b::Metode::Tunai,
                     referensi: None,
                     nominal: 10_000,
+                    akun_id: None,
                 },
             )
         };
@@ -430,11 +444,17 @@ fn pembelian_oracle_stok_jurnal_idempotensi_dan_koreksi() {
     });
     let detail = b::detail(&c, &admin, &no).unwrap();
     assert_eq!(detail["sisa"], 8_000);
+    // LAINNYA wajib memilih akun; TUNAI tidak boleh ke akun BANK.
+    for (metode, akun_id) in [(b::Metode::Lainnya, None), (b::Metode::Tunai, Some(akun_bank))] {
+        let p = b::Bayar { tanggal: hari, metode, referensi: None, nominal: 1, akun_id };
+        assert!(matches!(b::bayar(&c, &admin, &no, &key(), &p), Err(AppError::Validation(_))));
+    }
     let lunas = b::Bayar {
         tanggal: hari,
         metode: b::Metode::Transfer,
         referensi: Some("LUNAS".into()),
         nominal: 8_000,
+        akun_id: None,
     };
     let k_lunas = key();
     assert_eq!(
@@ -442,6 +462,16 @@ fn pembelian_oracle_stok_jurnal_idempotensi_dan_koreksi() {
         b::bayar(&c, &admin, &no, &k_lunas, &lunas).unwrap()
     );
     assert_eq!(b::detail(&c, &admin, &no).unwrap()["status"], "LUNAS");
+    // Setiap pembayaran sudah ada di buku kas: tunai di akun KAS, transfer di akun BANK.
+    let kas_beli = |akun: i64| -> i64 {
+        c.query_row_as("SELECT NVL(SUM(CASE ARAH WHEN 'K' THEN NOMINAL ELSE -NOMINAL END),0) FROM MOB_KAS_MUTASI
+                        WHERE SUMBER='BELI_BAYAR' AND AKUN_ID=:1", &[&akun]).unwrap()
+    };
+    let bayar_per = |metode: &str| -> i64 {
+        c.query_row_as("SELECT NVL(SUM(NOMINAL),0) FROM MOB_BELI_BAYAR WHERE METODE=:1", &[&metode]).unwrap()
+    };
+    assert_eq!(kas_beli(akun_kas), bayar_per("TUNAI"));
+    assert_eq!(kas_beli(akun_bank), bayar_per("TRANSFER"));
     supplier::ubah(&c, "S1", &status(true)).unwrap();
     assert!(
         b::referensi(&c).unwrap()["supplier"]
@@ -660,6 +690,7 @@ fn uji_rekonsiliasi(
         tanggal,
         metode: b::Metode::Transfer,
         referensi: Some("BUKTI-BAYAR".into()),
+        akun_id: None,
     };
     assert!(matches!(
         l::bayar(
