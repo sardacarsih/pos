@@ -83,7 +83,7 @@
   .catatan { font-style: italic; margin: 10px 0 0; }
   @media print {
     @page notaTbs {
-      size: 210mm 148.5mm;
+      size: A4 portrait;
       margin: 0;
     }
     :global(html:has(dialog[open] .nota-tbs)) { page: notaTbs; background: white; }
