@@ -103,6 +103,7 @@ main.content:focus{outline:none}
 .um-nama{display:grid;text-align:left;line-height:1.2}.um-nama strong{font-size:.84rem}.um-nama small{font-size:.66rem;color:#6f8276}.dark .um-nama small{color:#9db3a4}
 .um-chev{transition:transform .15s ease}.um-btn[aria-expanded="true"] .um-chev{transform:rotate(180deg)}
 .um-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:236px;background:#fff;color:#1e2b22;border:1px solid #e3ece4;border-radius:14px;box-shadow:0 12px 32px #1e2b2224;padding:6px;z-index:25;outline:none}.dark .um-menu{background:#172a21;color:#e6f5ea;border-color:#2c4337;box-shadow:0 12px 32px #00000066}
+.um-versi{display:block;padding:6px 12px 2px;color:#6f8276;font-size:.7rem}.dark .um-versi{color:#9db3a4}
 .um-head{display:grid;padding:10px 12px;border-bottom:1px solid #e3ece4;margin-bottom:4px}.dark .um-head{border-color:#2c4337}.um-head small{color:#6f8276;font-size:.7rem}.dark .um-head small{color:#9db3a4}
 .um-item{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;border-radius:10px;font-weight:700;font-size:.85rem;text-align:left;color:inherit}.um-item:hover,.um-item:focus{background:#f0f6ef}.dark .um-item:hover,.dark .um-item:focus{background:#1f3a2b}
 .um-keluar{color:#a32c25}.dark .um-keluar{color:#ff9d94}
